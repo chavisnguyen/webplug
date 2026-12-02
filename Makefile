@@ -2,7 +2,7 @@
 
 # web/dist được commit sẵn, nên `go build` không cần Node. Chỉ chạy `make web` khi sửa giao diện.
 build:
-	go build -o webplug .
+	go build -o webplug ./cmd/webplug
 
 web:
 	cd web && vp install && vp build

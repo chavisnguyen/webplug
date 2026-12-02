@@ -1,0 +1,271 @@
+// Package account quản lý các tài khoản: mỗi tài khoản là một phiên trình duyệt đã đăng nhập của một connector.
+package account
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/chavisnguyen/webplug/internal/browser"
+	"github.com/chavisnguyen/webplug/plug"
+)
+
+type Status struct {
+	Name      string `json:"name"`
+	Connector string `json:"connector"`
+	Open      bool   `json:"open"`
+	LoggingIn bool   `json:"logging_in"`
+	Tripped   string `json:"tripped"`
+	LastUsed  string `json:"last_used"`
+	Hits1m    int    `json:"requests_last_minute"`
+	RatePerMn int    `json:"rate_per_min"`
+	MCP       string `json:"mcp"`
+}
+
+// Account ghép ba thứ: connector (biết trang nào), Launcher (mở trình duyệt) và Guard (bảo vệ).
+// Account là một plug.Session: connector gọi web qua nó, mọi lời gọi đều đi qua Guard.
+type Account struct {
+	Name string
+
+	cfg      Config
+	conn     plug.Connector
+	launcher browser.Launcher
+	dir      string
+	guard    *Guard
+
+	mu   sync.Mutex // giữ trình duyệt: mọi thao tác trên trang đi qua đây
+	page browser.Page
+	idle *time.Timer
+
+	smu       sync.Mutex // trạng thái đọc nhanh, không bao giờ giữ lâu
+	open      bool
+	loggingIn bool
+	tools     []plug.Tool
+}
+
+var _ plug.Session = (*Account)(nil)
+
+func newAccount(name string, cfg Config, conn plug.Connector, l browser.Launcher, dir string) *Account {
+	cfg.defaults()
+	return &Account{Name: name, cfg: cfg, conn: conn, launcher: l, dir: dir, guard: NewGuard(cfg.RatePerMin)}
+}
+
+func (a *Account) Connector() string { return a.cfg.Connector }
+
+func (a *Account) Status() Status {
+	a.smu.Lock()
+	open, logging := a.open, a.loggingIn
+	a.smu.Unlock()
+	s := Status{Name: a.Name, Connector: a.cfg.Connector, Open: open, LoggingIn: logging,
+		Tripped: a.guard.Tripped(), Hits1m: a.guard.Recent(), RatePerMn: a.cfg.RatePerMin, MCP: "/mcp/" + a.Name}
+	if t := a.guard.LastUsed(); !t.IsZero() {
+		s.LastUsed = t.Format(time.RFC3339)
+	}
+	return s
+}
+
+// Tools tạo bộ tool của connector một lần cho tài khoản này (connector giữ cache riêng của nó).
+func (a *Account) Tools() []plug.Tool {
+	a.smu.Lock()
+	defer a.smu.Unlock()
+	if a.tools == nil {
+		a.tools = a.conn.Tools(a)
+	}
+	return a.tools
+}
+
+func (a *Account) Reset() { a.guard.Reset() }
+
+// Close đóng trình duyệt (phiên đăng nhập vẫn còn trên đĩa).
+func (a *Account) Close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.closeLocked()
+}
+
+func (a *Account) Screenshot() ([]byte, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.page == nil {
+		return nil, errf(409, "trình duyệt đang đóng; không mở chỉ để chụp ảnh")
+	}
+	return a.page.Screenshot()
+}
+
+// ---- trình duyệt ----
+
+func (a *Account) launch(headless bool) error {
+	p, err := a.launcher.Launch(a.dir, headless)
+	if err != nil {
+		return err
+	}
+	a.page = p
+	a.setOpen(true)
+	if err := p.Goto(a.conn.StartURL()); err != nil {
+		a.closeLocked()
+		return err
+	}
+	return nil
+}
+
+func (a *Account) setOpen(v bool) { a.smu.Lock(); a.open = v; a.smu.Unlock() }
+
+func (a *Account) loggedIn() bool {
+	v, err := a.page.Evaluate("(async()=>{return !!(" + a.conn.LoggedInJS() + ")})()")
+	ok, _ := v.(bool)
+	return err == nil && ok
+}
+
+// ensure mở trình duyệt headless nếu cần và đặt lại đồng hồ rảnh; gọi khi đang giữ a.mu.
+func (a *Account) ensure() *Error {
+	if a.page == nil {
+		if err := a.launch(true); err != nil {
+			return errf(502, "%v", err)
+		}
+		if !a.loggedIn() {
+			a.closeLocked()
+			a.guard.Trip("chưa đăng nhập hoặc phiên hết hạn")
+			return errf(401, "chưa đăng nhập: bấm Đăng nhập trên trang quản lý")
+		}
+	}
+	if a.idle != nil {
+		a.idle.Stop()
+	}
+	a.idle = time.AfterFunc(time.Duration(a.cfg.IdleMinutes)*time.Minute, a.Close)
+	return nil
+}
+
+// closeLocked đóng giống người dùng rời trang: về about:blank, chờ ngắn rồi mới đóng.
+func (a *Account) closeLocked() {
+	if a.idle != nil {
+		a.idle.Stop()
+		a.idle = nil
+	}
+	if a.page != nil {
+		a.page.Goto("about:blank")
+		time.Sleep(500 * time.Millisecond)
+		a.page.Close()
+	}
+	a.page = nil
+	a.setOpen(false)
+}
+
+// Login mở cửa sổ có giao diện để người dùng tự đăng nhập, tự đóng khi LoggedInJS đúng (tối đa 10 phút).
+func (a *Account) Login() error {
+	a.smu.Lock()
+	if a.loggingIn {
+		a.smu.Unlock()
+		return errf(409, "đang đăng nhập rồi")
+	}
+	a.loggingIn = true
+	a.smu.Unlock()
+	go a.runLogin()
+	return nil
+}
+
+func (a *Account) runLogin() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	defer func() { a.smu.Lock(); a.loggingIn = false; a.smu.Unlock() }()
+	a.closeLocked()
+	if err := a.launch(false); err != nil {
+		return
+	}
+	for end := time.Now().Add(10 * time.Minute); time.Now().Before(end); time.Sleep(2 * time.Second) {
+		if a.page == nil || a.page.Closed() { // người dùng tự đóng cửa sổ
+			break
+		}
+		if a.loggedIn() {
+			a.guard.Reset()
+			break
+		}
+	}
+	a.closeLocked()
+}
+
+// ---- plug.Session ----
+
+// do chạy một thao tác trên trang: cầu dao + tốc độ trước, khóa trình duyệt, đúng một lần, không retry.
+func (a *Account) do(op func(browser.Page) (any, error)) (any, *Error) {
+	a.smu.Lock()
+	logging := a.loggingIn
+	a.smu.Unlock()
+	if logging {
+		return nil, errf(409, "đang đăng nhập, thử lại sau")
+	}
+	if err := a.guard.Admit(); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.ensure(); err != nil {
+		return nil, err
+	}
+	out, err := op(a.page)
+	if err != nil {
+		return nil, errf(502, "%v", err)
+	}
+	if fr, ok := out.(plug.FetchRes); ok { // phiên chết thì dừng hẳn, không để ai gọi tiếp
+		if fr.Status == 401 || fr.Status == 403 {
+			a.guard.Trip(fmt.Sprintf("HTTP %d", fr.Status))
+		}
+		for _, s := range a.conn.TripBody() {
+			if s != "" && strings.Contains(fr.Body, s) {
+				a.guard.Trip("response chứa " + s)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (a *Account) Eval(expr string) (any, error) {
+	v, err := a.do(func(p browser.Page) (any, error) {
+		return p.Evaluate("(async()=>{return (" + expr + ")})()")
+	})
+	if err != nil { // không để *Error nil lọt thành error khác nil
+		return nil, err
+	}
+	return v, nil
+}
+
+// Fetch gọi từ trong trang: cookie, TLS, UA đều là của trình duyệt thật.
+func (a *Account) Fetch(in plug.FetchReq) (plug.FetchRes, error) {
+	if in.Method == "" {
+		in.Method = "GET"
+	}
+	hdr := map[string]any{} // playwright-go chỉ tuần tự hóa được map[string]any
+	for k, v := range in.Headers {
+		hdr[k] = v
+	}
+	v, err := a.do(func(p browser.Page) (any, error) {
+		v, err := p.Evaluate(`async ([url, method, headers, body]) => {
+			const r = await fetch(url, {method, headers, body: body || undefined, credentials: 'include'});
+			return {status: r.status, body: await r.text()};
+		}`, []any{in.URL, in.Method, hdr, in.Body})
+		if err != nil {
+			return nil, err
+		}
+		m, _ := v.(map[string]any)
+		body, _ := m["body"].(string)
+		return plug.FetchRes{Status: toInt(m["status"]), Body: body}, nil
+	})
+	if err != nil {
+		return plug.FetchRes{}, err
+	}
+	return v.(plug.FetchRes), nil
+}
+
+// toInt: playwright-go trả số JS là int hoặc float64 tùy giá trị.
+func toInt(v any) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	}
+	return 0
+}

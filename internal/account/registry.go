@@ -1,0 +1,135 @@
+package account
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/chavisnguyen/webplug/internal/browser"
+	"github.com/chavisnguyen/webplug/plug"
+)
+
+// Registry giữ danh sách connector và các tài khoản. Phụ thuộc vào interface Store và Launcher,
+// nên test được mà không cần đĩa hay trình duyệt thật.
+type Registry struct {
+	store      Store
+	launcher   browser.Launcher
+	connectors map[string]plug.Connector
+
+	mu       sync.Mutex
+	accounts map[string]*Account
+}
+
+func NewRegistry(store Store, l browser.Launcher, conns []plug.Connector) (*Registry, error) {
+	r := &Registry{store: store, launcher: l, connectors: map[string]plug.Connector{}, accounts: map[string]*Account{}}
+	for _, c := range conns {
+		r.connectors[c.ID()] = c
+	}
+	saved, err := store.List()
+	if err != nil {
+		return nil, err
+	}
+	for name, cfg := range saved {
+		conn := r.connectors[cfg.Connector]
+		if conn == nil {
+			fmt.Fprintf(os.Stderr, "bỏ qua %s: không có connector %q\n", name, cfg.Connector)
+			continue
+		}
+		r.accounts[name] = newAccount(name, cfg, conn, l, store.DataDir(name))
+	}
+	return r, nil
+}
+
+func (r *Registry) Connectors() []plug.Connector {
+	out := make([]plug.Connector, 0, len(r.connectors))
+	for _, c := range r.connectors {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID() < out[j].ID() })
+	return out
+}
+
+func (r *Registry) Get(name string) *Account {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.accounts[name]
+}
+
+func (r *Registry) AccountsOf(connID string) []*Account {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []*Account
+	for _, a := range r.accounts {
+		if a.Connector() == connID {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Create thêm một tài khoản cho connector; short "mm" → "slack-mm".
+func (r *Registry) Create(connID, short string) (*Account, error) {
+	conn := r.connectors[connID]
+	if conn == nil {
+		return nil, errf(404, "không có connector %q", connID)
+	}
+	name := strings.ToLower(strings.TrimSpace(short))
+	if !strings.HasPrefix(name, connID+"-") {
+		name = connID + "-" + name
+	}
+	if !validName(name) || name == connID+"-" {
+		return nil, errf(400, "tên chỉ gồm a-z 0-9 - _")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.accounts[name] != nil {
+		return nil, errf(409, "đã có tài khoản %s", name)
+	}
+	cfg := Config{Connector: connID}
+	if err := r.store.Save(name, cfg); err != nil {
+		return nil, err
+	}
+	a := newAccount(name, cfg, conn, r.launcher, r.store.DataDir(name))
+	r.accounts[name] = a
+	return a, nil
+}
+
+// Remove xóa tài khoản và toàn bộ phiên đăng nhập của nó.
+func (r *Registry) Remove(name string) error {
+	a := r.Get(name)
+	if a == nil {
+		return errf(404, "không có tài khoản %q", name)
+	}
+	a.Close()
+	r.mu.Lock()
+	delete(r.accounts, name)
+	r.mu.Unlock()
+	return r.store.Delete(name)
+}
+
+func (r *Registry) CloseAll() {
+	r.mu.Lock()
+	all := make([]*Account, 0, len(r.accounts))
+	for _, a := range r.accounts {
+		all = append(all, a)
+	}
+	r.mu.Unlock()
+	for _, a := range all {
+		a.Close()
+	}
+}
+
+func validName(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
