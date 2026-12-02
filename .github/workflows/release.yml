@@ -59,7 +59,7 @@ jobs:
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "webplug $TAG" --generate-notes
           gh release upload "$TAG" release-assets/* --clobber
-      - uses: upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: release-checksums
           path: release-assets/checksums.txt
