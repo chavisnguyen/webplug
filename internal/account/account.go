@@ -144,29 +144,58 @@ func (a *Account) loggedIn() bool {
 	return err == nil && ok
 }
 
-// Check quietly finds out whether the saved login is still valid. It does nothing if the account is busy
-// (a login or a call holds the browser).
+// Check makes the account ready and reports whether its saved login is still valid: it opens the browser if
+// needed and runs the login check. A logged-in account is left running (resident), so calls need no startup;
+// a logged-out one is closed. It does nothing if the account is busy (a login or a call holds the browser).
 func (a *Account) Check() {
 	if !a.mu.TryLock() {
 		return
 	}
 	defer a.mu.Unlock()
-	if a.page != nil {
-		a.loggedIn()
-		return
-	}
-	a.setSession(SessionChecking)
-	if err := a.launch(true); err != nil {
-		log.Printf("check %s: could not open %s: %v", a.Name, a.conn.StartURL(), err)
-		a.setSession(SessionUnknown)
-		return
-	}
-	a.loggedIn()
-	a.closeLocked()
+	a.warmLocked()
 }
 
-// ensure opens a headless browser if needed and restarts the idle timer; call with a.mu held.
+// warmLocked opens the browser if needed, checks the login, and keeps the browser open only if logged in.
+func (a *Account) warmLocked() {
+	a.dropIfDead()
+	if a.page == nil {
+		a.setSession(SessionChecking)
+		if err := a.launch(true); err != nil {
+			log.Printf("check %s: could not open %s: %v", a.Name, a.conn.StartURL(), err)
+			a.setSession(SessionUnknown)
+			return
+		}
+	}
+	if a.loggedIn() {
+		a.armIdle()
+	} else {
+		a.closeLocked()
+	}
+}
+
+// dropIfDead forgets a browser that died (crashed, or was killed) so the next use starts a fresh one.
+func (a *Account) dropIfDead() {
+	if a.page != nil && a.page.Closed() {
+		a.page.Close()
+		a.page = nil
+		a.setOpen(false)
+	}
+}
+
+// armIdle restarts the idle timer. With IdleMinutes 0 there is none: the browser stays running.
+func (a *Account) armIdle() {
+	if a.idle != nil {
+		a.idle.Stop()
+		a.idle = nil
+	}
+	if a.cfg.IdleMinutes > 0 {
+		a.idle = time.AfterFunc(time.Duration(a.cfg.IdleMinutes)*time.Minute, a.Close)
+	}
+}
+
+// ensure makes sure a logged-in browser is running; call with a.mu held.
 func (a *Account) ensure() *Error {
+	a.dropIfDead()
 	if a.page == nil {
 		if err := a.launch(true); err != nil {
 			return errf(502, "%v", err)
@@ -177,10 +206,7 @@ func (a *Account) ensure() *Error {
 			return errf(401, "not logged in: click Log in in the web UI")
 		}
 	}
-	if a.idle != nil {
-		a.idle.Stop()
-	}
-	a.idle = time.AfterFunc(time.Duration(a.cfg.IdleMinutes)*time.Minute, a.Close)
+	a.armIdle()
 	return nil
 }
 
@@ -246,6 +272,7 @@ func (a *Account) runLogin(stop <-chan struct{}) {
 		a.guard.Reset()
 		a.closeLocked()
 		outcome = "already logged in"
+		a.warmLocked()
 		return
 	}
 	timeout := time.After(10 * time.Minute)
@@ -267,6 +294,9 @@ func (a *Account) runLogin(stop <-chan struct{}) {
 		}
 	}
 	a.closeLocked()
+	if outcome == "logged in" || outcome == "already logged in" {
+		a.warmLocked() // swap the visible window for a resident headless browser
+	}
 }
 
 // ---- plug.Session ----

@@ -143,11 +143,11 @@ func TestLoginAlreadyValidClosesAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "login to finish", func() bool { return !a.Status().LoggingIn })
-	if st := a.Status(); st.LastLogin != "already logged in" || st.Open || st.Session != SessionLoggedIn {
-		t.Fatalf("want 'already logged in' and a closed browser, got %+v", st)
+	if st := a.Status(); st.LastLogin != "already logged in" || !st.Open || st.Session != SessionLoggedIn {
+		t.Fatalf("want 'already logged in' and a resident browser, got %+v", st)
 	}
-	if len(l.Headless) != 1 || l.Headless[0] {
-		t.Fatalf("login opens exactly one visible window (no extra quiet check launch), got %v", l.Headless)
+	if len(l.Headless) != 2 || l.Headless[0] || !l.Headless[1] {
+		t.Fatalf("want one visible window, then a resident headless browser, got %v", l.Headless)
 	}
 }
 
@@ -162,11 +162,11 @@ func TestLoginOpensWindowAndClosesWhenLoggedIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "login to finish", func() bool { return !a.Status().LoggingIn })
-	if st := a.Status(); st.LastLogin != "logged in" || st.Open || st.Session != SessionLoggedIn {
-		t.Fatalf("want 'logged in' and a closed browser, got %+v", st)
+	if st := a.Status(); st.LastLogin != "logged in" || !st.Open || st.Session != SessionLoggedIn {
+		t.Fatalf("want 'logged in' and a resident browser, got %+v", st)
 	}
-	if len(l.Headless) != 1 || l.Headless[0] {
-		t.Fatalf("want one visible window, got %v", l.Headless)
+	if len(l.Headless) != 2 || l.Headless[0] || !l.Headless[1] {
+		t.Fatalf("want one visible window, then a resident headless browser, got %v", l.Headless)
 	}
 }
 
@@ -244,14 +244,14 @@ func TestCheckRecordsSessionState(t *testing.T) {
 		t.Fatalf("a new account is %q, want unknown", got)
 	}
 	in.Check()
-	if st := in.Status(); st.Session != SessionLoggedIn || st.Open {
-		t.Fatalf("want logged_in with the browser closed again, got %+v", st)
+	if st := in.Status(); st.Session != SessionLoggedIn || !st.Open {
+		t.Fatalf("want logged_in with the browser left running, got %+v", st)
 	}
 
 	out, _ := newTestAccount(t, dummy{}, fakeWeb(false, 200, ""))
 	out.Check()
-	if got := out.Status().Session; got != SessionLoggedOut {
-		t.Fatalf("want logged_out, got %q", got)
+	if st := out.Status(); st.Session != SessionLoggedOut || st.Open {
+		t.Fatalf("want logged_out with the browser closed, got %+v", st)
 	}
 
 	broken, l := newTestAccount(t, dummy{}, fakeWeb(true, 200, ""))
@@ -291,5 +291,23 @@ func TestCheckAllChecksEveryAccount(t *testing.T) {
 		if st := a.Status(); st.Session != SessionLoggedOut || st.Open {
 			t.Fatalf("%s should be logged_out with the browser closed, got %+v", a.Name, st)
 		}
+	}
+}
+
+// The browser stays running between calls (no idle close by default), and a dead one is replaced.
+func TestBrowserStaysResidentAndDeadOneIsReplaced(t *testing.T) {
+	page := fakeWeb(true, 200, "ok")
+	a, l := newTestAccount(t, dummy{}, page)
+	a.Fetch(plug.FetchReq{URL: "/x"})
+	a.Fetch(plug.FetchReq{URL: "/y"})
+	if l.Launches != 1 || !a.Status().Open {
+		t.Fatalf("one launch and still open expected, got launches=%d %+v", l.Launches, a.Status())
+	}
+	page.Gone = true // the browser died
+	if _, err := a.Fetch(plug.FetchReq{URL: "/z"}); err != nil {
+		t.Fatalf("a call after a crash must start a fresh browser: %v", err)
+	}
+	if l.Launches != 2 {
+		t.Fatalf("the dead browser must be relaunched, launches=%d", l.Launches)
 	}
 }

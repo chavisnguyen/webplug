@@ -11,14 +11,11 @@ import (
 // Config is the persisted part of an account.
 type Config struct {
 	Connector   string `json:"connector"`
-	IdleMinutes int    `json:"idle_minutes,omitempty"` // close the browser after this many idle minutes (default 15)
+	IdleMinutes int    `json:"idle_minutes,omitempty"` // close the browser after this many idle minutes; 0 (the default) keeps it running
 	RatePerMin  int    `json:"rate_per_min,omitempty"` // max calls per minute (default 120)
 }
 
 func (c *Config) defaults() {
-	if c.IdleMinutes <= 0 {
-		c.IdleMinutes = 15
-	}
 	if c.RatePerMin <= 0 {
 		c.RatePerMin = 120
 	}
