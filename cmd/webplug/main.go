@@ -27,8 +27,8 @@ import (
 	"github.com/chavisnguyen/webplug/web"
 )
 
-// Overridden at build time with: -ldflags "-X main.version=0.1.0"
-var version = "0.1.0"
+// Overridden at build time with: -ldflags "-X main.version=0.1.1"
+var version = "0.1.1"
 
 // Adding a connector: write a package implementing plug.Connector, then add one line here.
 func connectors() []plug.Connector {

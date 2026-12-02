@@ -18,7 +18,11 @@ var msgCols = []string{"MsgID", "UserID", "UserName", "RealName", "Channel", "Th
 
 func (s *Slack) buildTools() []plug.Tool {
 	obj := func(props map[string]any, req ...string) map[string]any {
-		return map[string]any{"type": "object", "properties": props, "required": req}
+		m := map[string]any{"type": "object", "properties": props}
+		if len(req) > 0 {
+			m["required"] = req
+		}
+		return m
 	}
 	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
 	return []plug.Tool{

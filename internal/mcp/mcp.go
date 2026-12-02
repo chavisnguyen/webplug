@@ -50,7 +50,11 @@ func ServeRouter(w http.ResponseWriter, r *http.Request, accounts []RouterAccoun
 // RouterTools builds the three meta-tools exposed by the unified /mcp router.
 func RouterTools(accounts []RouterAccount) []plug.Tool {
 	obj := func(props map[string]any, req ...string) map[string]any {
-		return map[string]any{"type": "object", "properties": props, "required": req}
+		m := map[string]any{"type": "object", "properties": props}
+		if len(req) > 0 {
+			m["required"] = req
+		}
+		return m
 	}
 	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
 

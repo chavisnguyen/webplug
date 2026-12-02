@@ -149,6 +149,9 @@ func TestMCPRouter(t *testing.T) {
 	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 
 	w := do(h, "POST", "/mcp", local, js, list)
+	if strings.Contains(w.Body.String(), `"required":null`) {
+		t.Fatalf("/mcp tools/list must not serialize nil required slice: %s", w.Body.String())
+	}
 	for _, want := range []string{`"list_accounts"`, `"search_tools"`, `"execute_tool"`, `"readOnlyHint":true`} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("/mcp router must expose %s: %s", want, w.Body.String())
