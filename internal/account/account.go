@@ -23,7 +23,16 @@ type Status struct {
 	RatePerMn int    `json:"rate_per_min"`
 	MCP       string `json:"mcp"`
 	LastLogin string `json:"last_login"` // outcome of the last login attempt, e.g. "already logged in"
+	Session   string `json:"session"`    // unknown | checking | logged_in | logged_out
 }
+
+// Session states: what we last learned about whether the saved login is still valid.
+const (
+	SessionUnknown   = "unknown"
+	SessionChecking  = "checking"
+	SessionLoggedIn  = "logged_in"
+	SessionLoggedOut = "logged_out"
+)
 
 // Account combines three things: a connector (knows which site), a Launcher (opens the browser) and a Guard (protection).
 // Account is a plug.Session: connectors call the web through it, and every call goes through the Guard.
@@ -45,6 +54,7 @@ type Account struct {
 	loggingIn bool
 	loginStop chan struct{} // closed to cancel a login in progress
 	lastLogin string
+	session   string
 	tools     []plug.Tool
 }
 
@@ -52,18 +62,18 @@ var _ plug.Session = (*Account)(nil)
 
 func newAccount(name string, cfg Config, conn plug.Connector, l browser.Launcher, dir string) *Account {
 	cfg.defaults()
-	return &Account{Name: name, cfg: cfg, conn: conn, launcher: l, dir: dir, guard: NewGuard(cfg.RatePerMin)}
+	return &Account{Name: name, cfg: cfg, conn: conn, launcher: l, dir: dir, guard: NewGuard(cfg.RatePerMin), session: SessionUnknown}
 }
 
 func (a *Account) Connector() string { return a.cfg.Connector }
 
 func (a *Account) Status() Status {
 	a.smu.Lock()
-	open, logging, lastLogin := a.open, a.loggingIn, a.lastLogin
+	open, logging, lastLogin, session := a.open, a.loggingIn, a.lastLogin, a.session
 	a.smu.Unlock()
 	s := Status{Name: a.Name, Connector: a.cfg.Connector, Open: open, LoggingIn: logging,
 		Tripped: a.guard.Tripped(), Hits1m: a.guard.Recent(), RatePerMn: a.cfg.RatePerMin, MCP: "/mcp/" + a.Name,
-		LastLogin: lastLogin}
+		LastLogin: lastLogin, Session: session}
 	if t := a.guard.LastUsed(); !t.IsZero() {
 		s.LastUsed = t.Format(time.RFC3339)
 	}
@@ -117,10 +127,42 @@ func (a *Account) launch(headless bool) error {
 
 func (a *Account) setOpen(v bool) { a.smu.Lock(); a.open = v; a.smu.Unlock() }
 
+func (a *Account) setSession(v string) { a.smu.Lock(); a.session = v; a.smu.Unlock() }
+
+// loggedIn runs the connector's login check on the open page and records the answer. An evaluation error
+// (e.g. the page is navigating) says nothing about the session, so it leaves the recorded state alone.
 func (a *Account) loggedIn() bool {
 	v, err := a.page.Evaluate("(async()=>{return !!(" + a.conn.LoggedInJS() + ")})()")
 	ok, _ := v.(bool)
+	if err == nil {
+		if ok {
+			a.setSession(SessionLoggedIn)
+		} else {
+			a.setSession(SessionLoggedOut)
+		}
+	}
 	return err == nil && ok
+}
+
+// Check quietly finds out whether the saved login is still valid. It does nothing if the account is busy
+// (a login or a call holds the browser).
+func (a *Account) Check() {
+	if !a.mu.TryLock() {
+		return
+	}
+	defer a.mu.Unlock()
+	if a.page != nil {
+		a.loggedIn()
+		return
+	}
+	a.setSession(SessionChecking)
+	if err := a.launch(true); err != nil {
+		log.Printf("check %s: could not open %s: %v", a.Name, a.conn.StartURL(), err)
+		a.setSession(SessionUnknown)
+		return
+	}
+	a.loggedIn()
+	a.closeLocked()
 }
 
 // ensure opens a headless browser if needed and restarts the idle timer; call with a.mu held.

@@ -143,7 +143,7 @@ func TestLoginAlreadyLoggedInOpensNoWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "login to finish", func() bool { return !a.Status().LoggingIn })
-	if st := a.Status(); st.LastLogin != "already logged in" || st.Open {
+	if st := a.Status(); st.LastLogin != "already logged in" || st.Open || st.Session != SessionLoggedIn {
 		t.Fatalf("want 'already logged in' and a closed browser, got %+v", st)
 	}
 	if len(l.Headless) != 1 || !l.Headless[0] {
@@ -162,7 +162,7 @@ func TestLoginOpensWindowAndClosesWhenLoggedIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "login to finish", func() bool { return !a.Status().LoggingIn })
-	if st := a.Status(); st.LastLogin != "logged in" || st.Open {
+	if st := a.Status(); st.LastLogin != "logged in" || st.Open || st.Session != SessionLoggedIn {
 		t.Fatalf("want 'logged in' and a closed browser, got %+v", st)
 	}
 	if len(l.Headless) != 2 || !l.Headless[0] || l.Headless[1] {
@@ -238,5 +238,45 @@ func TestRegistry(t *testing.T) {
 func TestToInt(t *testing.T) {
 	if toInt(200) != 200 || toInt(float64(403)) != 403 || toInt("x") != 0 {
 		t.Fatal("toInt sai")
+	}
+}
+
+func TestCheckRecordsSessionState(t *testing.T) {
+	in, _ := newTestAccount(t, dummy{}, fakeWeb(true, 200, ""))
+	if got := in.Status().Session; got != SessionUnknown {
+		t.Fatalf("a new account is %q, want unknown", got)
+	}
+	in.Check()
+	if st := in.Status(); st.Session != SessionLoggedIn || st.Open {
+		t.Fatalf("want logged_in with the browser closed again, got %+v", st)
+	}
+
+	out, _ := newTestAccount(t, dummy{}, fakeWeb(false, 200, ""))
+	out.Check()
+	if got := out.Status().Session; got != SessionLoggedOut {
+		t.Fatalf("want logged_out, got %q", got)
+	}
+
+	broken, l := newTestAccount(t, dummy{}, fakeWeb(true, 200, ""))
+	l.Err = errors.New("profile is locked")
+	broken.Check()
+	if got := broken.Status().Session; got != SessionUnknown {
+		t.Fatalf("a check that could not run must stay unknown, got %q", got)
+	}
+}
+
+// A page that errors while evaluating (e.g. mid-navigation) says nothing about the session.
+func TestEvalErrorKeepsSessionState(t *testing.T) {
+	page := fakeWeb(true, 200, "")
+	a, _ := newTestAccount(t, dummy{}, page)
+	a.Check()
+	page.OnEval = func(string, []any) (any, error) { return nil, errors.New("navigating") }
+	a.mu.Lock()
+	a.page = page // pretend the browser is open
+	a.loggedIn()
+	a.page = nil
+	a.mu.Unlock()
+	if got := a.Status().Session; got != SessionLoggedIn {
+		t.Fatalf("an evaluation error must not flip the state, got %q", got)
 	}
 }

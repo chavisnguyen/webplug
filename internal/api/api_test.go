@@ -82,6 +82,12 @@ func TestManageAPI(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"dummy-a"`) {
 		t.Fatalf("the list must contain dummy-a: %s", w.Body.String())
 	}
+	if w := do(h, "POST", "/v1/profiles/dummy-a/check", local, auth, ""); w.Code != 202 {
+		t.Fatalf("check should be 202, got %d", w.Code)
+	}
+	if w := do(h, "POST", "/v1/profiles/nope/check", local, auth, ""); w.Code != 404 {
+		t.Fatalf("check on an unknown account should be 404, got %d", w.Code)
+	}
 	if w := do(h, "POST", "/v1/profiles/nope/reset", local, auth, ""); w.Code != 404 {
 		t.Fatalf("an unknown account should be 404, got %d", w.Code)
 	}

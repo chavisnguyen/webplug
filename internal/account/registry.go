@@ -122,6 +122,13 @@ func (r *Registry) Remove(name string) error {
 	return r.store.Delete(name)
 }
 
+// CheckAll quietly checks every account's saved login, one after another (each opens a headless browser).
+func (r *Registry) CheckAll() {
+	for _, a := range r.All() {
+		a.Check()
+	}
+}
+
 func (r *Registry) CloseAll() {
 	r.mu.Lock()
 	all := make([]*Account, 0, len(r.accounts))

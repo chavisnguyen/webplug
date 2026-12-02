@@ -98,6 +98,10 @@ func (s *Server) manage() http.Handler {
 		}
 		reply(w, 202, a.Status())
 	}))
+	mux.HandleFunc("POST /v1/profiles/{name}/check", s.withAccount(func(w http.ResponseWriter, r *http.Request, a *account.Account) {
+		go a.Check() // takes several seconds; the UI polls the status
+		reply(w, 202, a.Status())
+	}))
 	mux.HandleFunc("POST /v1/profiles/{name}/reset", s.withAccount(func(w http.ResponseWriter, r *http.Request, a *account.Account) {
 		a.Reset()
 		reply(w, 200, a.Status())

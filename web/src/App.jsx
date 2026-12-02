@@ -4,8 +4,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 const injected = window.__TOKEN__
 const TOKEN = injected && !injected.startsWith('__') ? injected : localStorage.tok || ''
 
-class ApiError extends Error {}
-
 async function api(method, path, body) {
   const r = await fetch(path, {
     method,
@@ -14,7 +12,7 @@ async function api(method, path, body) {
   })
   if (r.headers.get('content-type')?.includes('image')) return r
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new ApiError(j.error || 'Error ' + r.status)
+  if (!r.ok) throw new Error(j.error || 'Error ' + r.status)
   return j
 }
 
@@ -27,12 +25,17 @@ function ago(iso) {
   return Math.floor(s / 86400) + ' d ago'
 }
 
+// What the row says, and whether the user needs to do something (action = the button to show).
 function describe(a) {
-  if (a.tripped) return { dot: 'bad', text: 'Stopped: ' + a.tripped, bad: true }
-  if (a.logging_in) return { dot: 'warn', text: 'Checking your session, or waiting for you to log in…' }
-  if (a.open) return { dot: 'ok', text: 'Running' }
-  return { dot: '', text: 'Sleeping · opens on demand' }
+  if (a.tripped) return { dot: 'bad', text: 'Stopped: ' + a.tripped, action: 'Log in again', bad: true }
+  if (a.logging_in || a.session === 'checking') return { dot: 'warn', text: 'Checking your session…' }
+  if (a.session === 'logged_in') return { dot: 'ok', text: 'Logged in' }
+  if (a.session === 'logged_out') return { dot: 'bad', text: 'Not logged in', action: 'Log in', bad: true }
+  return { dot: '', text: 'Not checked yet', action: 'Log in' }
 }
+
+// A failed or abandoned login attempt is worth showing; a successful one is already obvious from the status.
+const loginProblem = (a) => a.last_login && !['logged in', 'already logged in'].includes(a.last_login) ? a.last_login : ''
 
 function Menu({ label, children }) {
   const ref = useRef(null)
@@ -52,46 +55,36 @@ function Menu({ label, children }) {
 function Account({ a, run }) {
   const st = describe(a)
   const mcp = location.origin + a.mcp
-  const shot = async () => {
-    const r = await api('GET', `/v1/profiles/${a.name}/screenshot`)
-    window.open(URL.createObjectURL(await r.blob()))
-  }
+  const post = (path) => () => run(() => api('POST', `/v1/profiles/${a.name}/${path}`))
+  const logIn = () => run(async () => {
+    await api('POST', `/v1/profiles/${a.name}/login`)
+    return 'Checking your session. A window opens only if you need to log in.'
+  })
+  const shot = async () => window.open(URL.createObjectURL(await (await api('GET', `/v1/profiles/${a.name}/screenshot`)).blob()))
+  const remove = () => confirm(`Delete account "${a.name}" and its saved login?`) && run(() => api('DELETE', `/v1/profiles/${a.name}`))
+  const problem = loginProblem(a)
+
   return (
     <div className="row">
       <span className={'dot ' + st.dot} />
       <div className="info">
         <div className="name">{a.name}</div>
         <div className={'state' + (st.bad ? ' bad' : '')}>{st.text}</div>
-        <div className="meta">
-          Last used {ago(a.last_used)} · {a.requests_last_minute}/{a.rate_per_min} calls in the past minute
-        </div>
-        {a.last_login && <div className="meta">Last login: {a.last_login}</div>}
-        <div className="meta">MCP: <code>{mcp}</code></div>
+        {problem && <div className="meta">Last login attempt: {problem}</div>}
+        <div className="meta">Last used {ago(a.last_used)}</div>
       </div>
       <div className="actions">
-        {!a.logging_in && (
-          <button
-            className={'btn' + (a.tripped ? ' primary' : '')}
-            onClick={() => run(async () => {
-              await api('POST', `/v1/profiles/${a.name}/login`)
-              return 'Checking your session. A window opens only if you need to log in.'
-            })}
-          >
-            {a.tripped ? 'Log in again' : 'Log in'}
-          </button>
+        {st.action && !a.logging_in && (
+          <button className="btn primary" onClick={logIn}>{st.action}</button>
         )}
         <Menu label={'More actions for ' + a.name}>
-          <button disabled={!a.open} onClick={() => run(() => api('POST', `/v1/profiles/${a.name}/close`))}>Close browser</button>
+          {!st.action && <button disabled={a.logging_in} onClick={logIn}>Log in again</button>}
+          <button disabled={a.logging_in} onClick={post('check')}>Check session</button>
+          <button onClick={() => run(async () => { await navigator.clipboard.writeText(mcp); return 'Copied ' + mcp })}>Copy MCP address</button>
+          <button disabled={!a.open} onClick={post('close')}>Close browser</button>
           <button disabled={!a.open} onClick={() => run(shot)}>View page screenshot</button>
-          <button disabled={!a.tripped} onClick={() => run(() => api('POST', `/v1/profiles/${a.name}/reset`))}>
-            Clear warning (no re-login needed)
-          </button>
-          <button
-            className="danger"
-            onClick={() => confirm(`Delete account "${a.name}" and its entire saved login session?`) && run(() => api('DELETE', `/v1/profiles/${a.name}`))}
-          >
-            Delete account…
-          </button>
+          <button disabled={!a.tripped} onClick={post('reset')}>Clear warning</button>
+          <button className="danger" onClick={remove}>Delete account…</button>
         </Menu>
       </div>
     </div>
@@ -105,7 +98,7 @@ function Connector({ c, run }) {
     run(async () => {
       const a = await api('POST', `/v1/connectors/${c.id}/accounts`, { name: short })
       await api('POST', `/v1/profiles/${a.name}/login`)
-      return `Created ${a.name}. A window opens if you need to log in; it closes by itself when done.`
+      return `Created ${a.name}. A window opens if you need to log in.`
     })
   }
   const accounts = [...c.accounts].sort((x, y) => x.name.localeCompare(y.name))
@@ -117,7 +110,7 @@ function Connector({ c, run }) {
       </div>
       <div className="card">
         {accounts.length === 0
-          ? <div className="empty">No accounts yet. Click “Add account” to log in.</div>
+          ? <div className="empty">No accounts yet.</div>
           : accounts.map((a) => <Account key={a.name} a={a} run={run} />)}
       </div>
     </section>
@@ -147,26 +140,24 @@ export default function App() {
   useEffect(() => {
     load()
     // don't redraw while a menu is open, so the user's action isn't lost
-    const t = setInterval(() => { if (!document.querySelector('details.menu[open]')) load() }, 4000)
+    const t = setInterval(() => { if (!document.querySelector('details.menu[open]')) load() }, 3000)
     return () => clearInterval(t)
   }, [load])
+
+  const all = location.origin + '/mcp'
+  const hasAccounts = list?.some((c) => c.accounts.length > 0)
 
   return (
     <main>
       <header>
-        <h1>webplug <small>connect the websites you're logged in to</small></h1>
+        <h1>webplug</h1>
+        {hasAccounts && (
+          <button className="link" title="Copy" onClick={() => navigator.clipboard.writeText(all).then(() => say('Copied ' + all))}>
+            All accounts in one MCP: <code>{all}</code>
+          </button>
+        )}
       </header>
-      {list?.some((c) => c.accounts.length > 0) && (
-        <p className="hint">
-          One address for all accounts: <code>{location.origin}/mcp</code>. Narrow it down: <code>/mcp?accounts=a,b</code>
-        </p>
-      )}
-      {error && (
-        <div className="card empty">
-          Can't connect: {error}
-          {!TOKEN && <div className="meta">Open this page via http://127.0.0.1:3030/ so it picks up the token.</div>}
-        </div>
-      )}
+      {error && <div className="card empty">Can't connect: {error}</div>}
       {!error && list === null && <div className="card empty">Loading…</div>}
       {list?.map((c) => <Connector key={c.id} c={c} run={run} />)}
       <div id="toast" className={toast ? 'on' : ''} role="status" aria-live="polite">{toast}</div>

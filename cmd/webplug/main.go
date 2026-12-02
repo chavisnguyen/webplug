@@ -41,6 +41,8 @@ func main() {
 	die(err)
 	srv := &api.Server{Accounts: accounts, UI: web.Dist(), Token: loadToken(dir)}
 
+	go accounts.CheckAll() // learn which saved logins are still valid, so the UI can say so
+
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
