@@ -37,7 +37,7 @@ func TestHistoryCompat(t *testing.T) {
 	if strings.Join(rows[0], ",") != strings.Join(msgCols, ",") {
 		t.Fatalf("cột lệch: %v", rows[0])
 	}
-	if rows[1][0] != "1796184026.921919" || rows[1][2] != "alice" || !strings.HasPrefix(rows[1][7], "2026-") {
+	if rows[1][0] != "1796184026.921919" || rows[1][2] != "alice" || rows[1][8] != "pray:1" || rows[1][7] != "2026-12-02T04:00:26Z" {
 		t.Fatalf("dòng 1 sai: %v", rows[1])
 	}
 	if rows[1][9] != "" || rows[2][9] != "CUR" { // Cursor chỉ ở dòng cuối

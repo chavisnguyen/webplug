@@ -113,7 +113,7 @@ func (s *Slack) messages(method string, f url.Values, channel string) (string, e
 		if i == len(r.Messages)-1 {
 			cur = r.Meta.Next
 		}
-		rows = append(rows, []string{m.Ts, m.User, u.Name, u.Real, channel, m.ThreadTs, m.Text, slackTime(m.Ts), strings.Join(rx, ","), cur})
+		rows = append(rows, []string{m.Ts, m.User, u.Name, u.Real, channel, m.ThreadTs, m.Text, slackTime(m.Ts), strings.Join(rx, "|"), cur})
 	}
 	return toCSV(msgCols, rows), nil
 }
@@ -163,7 +163,7 @@ func slackTime(ts string) string {
 	if err != nil {
 		return ""
 	}
-	return time.Unix(n, 0).UTC().Format("2006-01-02 15:04:05 +0000 UTC")
+	return time.Unix(n, 0).UTC().Format("2006-01-02T15:04:05Z")
 }
 
 func toCSV(cols []string, rows [][]string) string {

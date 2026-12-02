@@ -19,7 +19,7 @@ import (
 type Config struct {
 	Connector   string `json:"connector"`
 	IdleMinutes int    `json:"idle_minutes,omitempty"` // tự đóng trình duyệt sau chừng này phút rảnh (mặc định 15)
-	RatePerMin  int    `json:"rate_per_min,omitempty"` // tối đa lời gọi/phút (mặc định 60)
+	RatePerMin  int    `json:"rate_per_min,omitempty"` // tối đa lời gọi/phút (mặc định 120)
 }
 
 func (c *Config) defaults() {
@@ -27,7 +27,7 @@ func (c *Config) defaults() {
 		c.IdleMinutes = 15
 	}
 	if c.RatePerMin <= 0 {
-		c.RatePerMin = 60
+		c.RatePerMin = 120
 	}
 }
 
