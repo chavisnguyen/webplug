@@ -82,3 +82,9 @@ Per-account `idle_minutes` (default 5) and `rate_per_min` (default 1500) go in `
 - **Your session is the key:** `~/.webplug/profiles/` and any exported file let others act as you. The API token (`~/.webplug/token`) is only for the local UI, which picks it up by itself.
 - **Policy:** automating an enterprise account can break its terms of use or get a session revoked. Check before you rely on it.
 - Verified on macOS (Apple silicon) with one Slack workspace. No brew formula or background service yet.
+
+---
+
+## License
+
+[MIT](LICENSE)
