@@ -1,3 +1,4 @@
-browserd
-*.log
+webplug
 ref/
+web/node_modules/
+browserd

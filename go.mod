@@ -1,4 +1,4 @@
-module github.com/chavisnguyen/browserd
+module github.com/chavisnguyen/webplug
 
 go 1.27.4
 

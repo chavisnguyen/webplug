@@ -1,14 +1,22 @@
-.PHONY: build run test token
+.PHONY: build web web-dev run test token
 
+# web/dist được commit sẵn, nên `go build` không cần Node. Chỉ chạy `make web` khi sửa giao diện.
 build:
-	go build -o browserd .
+	go build -o webplug .
+
+web:
+	cd web && vp install && vp build
+
+# sửa giao diện có hot reload: chạy `make run` ở terminal khác, mở http://localhost:5173
+web-dev:
+	cd web && vp dev
 
 run: build
-	./browserd
+	./webplug
 
 test:
 	go test ./...
 
-# in token để dán vào trang quản lý http://127.0.0.1:3030/
+# in token (chỉ cần khi gọi API /v1 bằng tay; trang web tự nhận token)
 token:
-	@cat ~/.browserd/token
+	@cat ~/.webplug/token
