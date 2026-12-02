@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/subtle"
 	_ "embed"
 	"encoding/json"
@@ -15,9 +16,16 @@ const maxBody = 8 << 20
 
 func (m *Manager) routes(token string) http.Handler {
 	mux := http.NewServeMux()
+	// Trang quản lý tự nhận token để người dùng không phải gõ. An toàn vì: (1) chỉ nhúng khi Host là
+	// loopback (chặn DNS rebinding), (2) trình duyệt không cho trang web khác đọc nội dung phản hồi này.
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if !loopbackHost(r) {
+			http.Error(w, "chỉ truy cập qua 127.0.0.1 hoặc localhost", http.StatusForbidden)
+			return
+		}
 		w.Header().Set("content-type", "text/html; charset=utf-8")
-		w.Write(uiHTML)
+		w.Header().Set("cache-control", "no-store")
+		w.Write(bytes.Replace(uiHTML, []byte("__BROWSERD_TOKEN__"), []byte(token), 1))
 	})
 
 	api := http.NewServeMux()
@@ -133,8 +141,21 @@ func (m *Manager) routes(token string) http.Handler {
 	return mux
 }
 
+// loopbackHost: Host phải là 127.0.0.1, localhost hoặc [::1]; tên miền lạ trỏ về máy bạn (DNS rebinding) bị loại.
+func loopbackHost(r *http.Request) bool {
+	h := r.Host
+	if i := strings.LastIndex(h, ":"); i >= 0 && !strings.HasSuffix(h, "]") {
+		h = h[:i]
+	}
+	return h == "127.0.0.1" || h == "localhost" || h == "[::1]"
+}
+
 func auth(token string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !loopbackHost(r) {
+			fail(w, 403, "chỉ truy cập qua 127.0.0.1 hoặc localhost")
+			return
+		}
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
 			fail(w, 401, "thiếu hoặc sai token")

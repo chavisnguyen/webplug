@@ -83,6 +83,9 @@ label{display:block;font-size:13px;color:var(--mut);margin:0 0 4px}
 <div id="toast" role="status" aria-live="polite"></div>
 <script>
 const app = document.getElementById('app');
+// browserd tự nhúng token khi trang được mở từ 127.0.0.1; không có thì (hiếm) hiện màn hình nhập tay.
+const INJECTED = '__BROWSERD_TOKEN__';
+if (!INJECTED.startsWith('__')) localStorage.tok = INJECTED;
 const state = { list: null, authed: !!localStorage.tok, authError: '' };
 
 // h('div', {class:'x', onclick:fn}, child, ...) — dựng DOM, luôn dùng textContent nên không chèn HTML thô
@@ -211,8 +214,7 @@ function render() {
   const list = state.list;
   app.append(
     h('header', {},
-      h('h1', {}, 'browserd', h('small', {}, 'phiên trình duyệt theo profile')),
-      h('button', { class: 'link', type: 'button', onclick: () => { delete localStorage.tok; state.authed = false; state.list = null; render(); } }, 'Đổi token')),
+      h('h1', {}, 'browserd', h('small', {}, 'phiên trình duyệt theo profile'))),
     list == null ? h('div', { class: 'card empty' }, 'Đang tải…')
     : list.length === 0 ? h('div', { class: 'card empty' }, 'Chưa có profile nào. Thêm tài khoản Slack bằng lệnh ', h('code', {}, 'slack-mcp account add <tên>'), '.')
     : h('div', { class: 'card' }, list.slice().sort((a, b) => a.name.localeCompare(b.name)).map(profileRow)),
