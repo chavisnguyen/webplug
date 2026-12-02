@@ -88,12 +88,12 @@ Any MCP client that speaks HTTP works. With [`mcps`](https://github.com/chavisng
 
 1. **One account = one browser profile.** Each account has its own Camoufox profile directory
    (`~/.webplug/profiles/<name>/`), so cookies and local storage never mix.
-2. **Browsers stay running.** At startup webplug opens a headless browser for every account that is still logged in
-   (accounts that are not logged in are left closed) and keeps it open, so calls need no browser start. If a browser
-   dies it is replaced on the next call. **This costs memory: about 2 GB per logged-in account** (measured: a blank
-   Camoufox is ~0.6 GB and the Slack web app adds ~1.4 GB), so N accounts cost roughly N x 2 GB. To release memory
-   when an account is idle, set `idle_minutes` in its config (see [Configuration](#configuration)); the browser then
-   restarts on demand.
+2. **Browsers run only while needed.** A headless browser starts on the first call (about a second, once Camoufox's
+   fonts are dropped, see Quick start) and is reused for the calls that follow. After 5 idle minutes it is closed, so
+   an idle account holds no memory. **A browser in use costs about 2 GB** (measured: a blank Camoufox is ~0.6 GB and
+   the Slack web app adds ~1.4 GB), which is why nothing is kept running. At startup each account's login is checked
+   briefly, one account at a time, to show *Logged in* / *Not logged in* in the UI. A browser that dies is replaced on
+   the next call.
 3. **Logging in is a visible window.** *Log in* opens a normal (headed) browser window and watches for the
    connector's "logged in" signal. When it appears the window closes. You do all the typing; webplug does not read
    or store what you enter, it only polls that one signal.
@@ -191,7 +191,7 @@ Data directory layout:
     └── slack-mm/          browser profile: cookies, local storage (this is your logged-in session)
 ```
 
-Per-account config accepts `idle_minutes` (default `0`: never close the browser) and `rate_per_min` (default 120). Keep `profiles/` private:
+Per-account config accepts `idle_minutes` (default `5`) and `rate_per_min` (default 120). Keep `profiles/` private:
 anyone who can read it can use your sessions.
 
 ## HTTP API

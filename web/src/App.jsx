@@ -29,7 +29,7 @@ function ago(iso) {
 function describe(a) {
   if (a.tripped) return { dot: 'bad', text: 'Stopped: ' + a.tripped, action: 'Log in again', bad: true }
   if (a.logging_in || a.session === 'checking') return { dot: 'warn', text: 'Checking your session…' }
-  if (a.session === 'logged_in') return { dot: 'ok', text: a.open ? 'Logged in · browser ready' : 'Logged in' }
+  if (a.session === 'logged_in') return { dot: 'ok', text: a.open ? 'Logged in · browser open' : 'Logged in' }
   if (a.session === 'logged_out') return { dot: 'bad', text: 'Not logged in', action: 'Log in', bad: true }
   return { dot: '', text: 'Not checked yet', action: 'Log in' }
 }

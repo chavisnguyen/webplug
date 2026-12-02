@@ -122,14 +122,12 @@ func (r *Registry) Remove(name string) error {
 	return r.store.Delete(name)
 }
 
-// CheckAll quietly checks every account's saved login, in parallel (each takes about a second).
+// CheckAll quietly checks every account's saved login, one after another. Each check opens a browser for about
+// a second, so doing them in turn keeps the memory peak at one browser instead of one per account.
 func (r *Registry) CheckAll() {
-	var wg sync.WaitGroup
 	for _, a := range r.All() {
-		wg.Add(1)
-		go func() { defer wg.Done(); a.Check() }()
+		a.Check()
 	}
-	wg.Wait()
 }
 
 func (r *Registry) CloseAll() {
