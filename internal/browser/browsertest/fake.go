@@ -32,6 +32,7 @@ func (l *Launcher) Launch(dir string, headless bool) (browser.Page, error) {
 		return nil, l.Err
 	}
 	l.Launches++
+	l.Page.Gone = false // a launch is a new browser: it is not the one that died
 	l.Headless = append(l.Headless, headless)
 	return l.Page, nil
 }

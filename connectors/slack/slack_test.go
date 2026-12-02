@@ -3,7 +3,9 @@ package slack
 import (
 	"encoding/csv"
 	"encoding/json"
+	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,7 +24,7 @@ func (f *fake) Fetch(plug.FetchReq) (plug.FetchRes, error) {
 }
 
 func TestHistoryCompat(t *testing.T) {
-	s := &Slack{ses: &fake{}, gap: time.Millisecond, users: map[string]user{"U1": {"alice", "Alice A"}}}
+	s := &Slack{ses: &fake{}, gap: time.Millisecond, sem: make(chan struct{}, 4), users: map[string]user{"U1": {"alice", "Alice A"}}}
 	tools := s.buildTools()
 	if len(tools) != 3 {
 		t.Fatalf("want 3 tools, got %d", len(tools))
@@ -104,5 +106,45 @@ func TestOnlyMessagesTheOldServerReturned(t *testing.T) {
 		if got := decode(t, `{"subtype":"`+st+`"}`).keep(); got != want {
 			t.Errorf("subtype %q: keep=%v, want %v", st, got, want)
 		}
+	}
+}
+
+// At most SLACK_CONCURRENCY calls are in flight at once, yet they do overlap (the whole point of parallel calls).
+type slowSession struct {
+	mu          sync.Mutex
+	now, maxNow int
+}
+
+func (f *slowSession) Eval(string) (any, error) { return "xoxc-fake", nil }
+func (f *slowSession) Fetch(plug.FetchReq) (plug.FetchRes, error) {
+	f.mu.Lock()
+	f.now++
+	if f.now > f.maxNow {
+		f.maxNow = f.now
+	}
+	f.mu.Unlock()
+	time.Sleep(30 * time.Millisecond)
+	f.mu.Lock()
+	f.now--
+	f.mu.Unlock()
+	return plug.FetchRes{Status: 200, Body: `{"ok":true}`}, nil
+}
+
+func TestCallsOverlapUpToTheConcurrencyLimit(t *testing.T) {
+	ses := &slowSession{}
+	s := &Slack{ses: ses, gap: time.Millisecond, sem: make(chan struct{}, 3), users: map[string]user{}}
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := s.api("conversations.history", url.Values{}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if ses.maxNow != 3 {
+		t.Fatalf("with a limit of 3, the highest number in flight at once should be 3, got %d", ses.maxNow)
 	}
 }

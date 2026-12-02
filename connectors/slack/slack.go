@@ -34,23 +34,37 @@ func (conn) TripBody() []string {
 }
 
 func (conn) Tools(s plug.Session) []plug.Tool {
-	gap, _ := strconv.Atoi(os.Getenv("SLACK_MIN_GAP_MS"))
-	if gap <= 0 {
-		gap = 200
+	sl := &Slack{
+		ses:   s,
+		gap:   time.Duration(envInt("SLACK_MIN_GAP_MS", 50)) * time.Millisecond,
+		sem:   make(chan struct{}, envInt("SLACK_CONCURRENCY", 4)),
+		users: map[string]user{},
 	}
-	sl := &Slack{ses: s, gap: time.Duration(gap) * time.Millisecond, users: map[string]user{}}
 	return sl.buildTools()
 }
 
-// Slack is the state of ONE account. Every call goes through a mutex and is spaced at least gap apart, so even a client
-// running many parallel workers looks to Slack like one steady person.
+func envInt(name string, def int) int {
+	if n, err := strconv.Atoi(os.Getenv(name)); err == nil && n > 0 {
+		return n
+	}
+	return def
+}
+
+// Slack is the state of ONE account. Calls run in parallel, but at most SLACK_CONCURRENCY at a time and no two
+// start closer together than SLACK_MIN_GAP_MS, so a burst from a many-worker client is smoothed into a steady,
+// modest stream instead of hitting Slack all at once.
 type Slack struct {
 	ses plug.Session
 	gap time.Duration
+	sem chan struct{} // one slot per call in flight
 
-	mu    sync.Mutex
-	last  time.Time
+	pmu  sync.Mutex // spaces call starts
+	last time.Time
+
+	tmu   sync.Mutex // the token is read once
 	token string
+
+	mu    sync.Mutex // users cache
 	users map[string]user
 	// IDs that could not be resolved, so they are not looked up again
 	unresolved map[string]bool
@@ -58,26 +72,45 @@ type Slack struct {
 
 type user struct{ Name, Real string }
 
-// api calls exactly one Slack method, with no retry. It returns the raw JSON body when ok is true.
-func (s *Slack) api(method string, form url.Values) ([]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// pace blocks until at least gap has passed since the previous call started.
+func (s *Slack) pace() {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
 	if d := s.gap - time.Since(s.last); d > 0 {
 		time.Sleep(d)
 	}
-	defer func() { s.last = time.Now() }()
-	if s.token == "" {
-		v, err := s.ses.Eval(tokenJS)
-		if err != nil {
-			return nil, err
-		}
-		tok, _ := v.(string)
-		if !strings.HasPrefix(tok, "xox") {
-			return nil, fmt.Errorf("not logged in to Slack: click Log in in the web UI")
-		}
-		s.token = tok
+	s.last = time.Now()
+}
+
+// tokenValue reads the xoxc token from the logged-in page once and remembers it.
+func (s *Slack) tokenValue() (string, error) {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	if s.token != "" {
+		return s.token, nil
 	}
-	form.Set("token", s.token)
+	v, err := s.ses.Eval(tokenJS)
+	if err != nil {
+		return "", err
+	}
+	tok, _ := v.(string)
+	if !strings.HasPrefix(tok, "xox") {
+		return "", fmt.Errorf("not logged in to Slack: click Log in in the web UI")
+	}
+	s.token = tok
+	return tok, nil
+}
+
+// api calls exactly one Slack method, with no retry. It returns the raw JSON body when ok is true.
+func (s *Slack) api(method string, form url.Values) ([]byte, error) {
+	s.sem <- struct{}{}
+	defer func() { <-s.sem }()
+	s.pace()
+	tok, err := s.tokenValue()
+	if err != nil {
+		return nil, err
+	}
+	form.Set("token", tok)
 	res, err := s.ses.Fetch(plug.FetchReq{
 		URL: "/api/" + method, Method: "POST",
 		Headers: map[string]string{"content-type": "application/x-www-form-urlencoded"},

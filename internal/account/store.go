@@ -12,7 +12,7 @@ import (
 type Config struct {
 	Connector   string `json:"connector"`
 	IdleMinutes int    `json:"idle_minutes,omitempty"` // close the browser after this many idle minutes (default 5)
-	RatePerMin  int    `json:"rate_per_min,omitempty"` // max calls per minute (default 300)
+	RatePerMin  int    `json:"rate_per_min,omitempty"` // max calls per minute (default 1500)
 }
 
 func (c *Config) defaults() {
@@ -20,7 +20,7 @@ func (c *Config) defaults() {
 		c.IdleMinutes = 5
 	}
 	if c.RatePerMin <= 0 {
-		c.RatePerMin = 300
+		c.RatePerMin = 1500
 	}
 }
 

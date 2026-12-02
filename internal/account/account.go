@@ -45,9 +45,11 @@ type Account struct {
 	dir      string
 	guard    *Guard
 
-	mu   sync.Mutex // guards the browser: every operation on the page goes through here
+	// mu guards the browser. Starting, closing and logging in take the write lock; calls only take the read lock,
+	// so any number of calls run on the one page at the same time.
+	mu   sync.RWMutex
 	page browser.Page
-	idle *time.Timer
+	idle *time.Timer // guarded by smu (calls reset it while holding only the read lock)
 
 	smu       sync.Mutex // fast-read state; never held for long
 	open      bool
@@ -101,8 +103,8 @@ func (a *Account) Close() {
 }
 
 func (a *Account) Screenshot() ([]byte, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.page == nil {
 		return nil, errf(409, "browser is closed; not opening it just for a screenshot")
 	}
@@ -184,35 +186,41 @@ var idleUnit = time.Minute
 
 // armIdle restarts the idle timer: a browser nobody uses is closed, so idle accounts cost no memory.
 func (a *Account) armIdle() {
+	a.smu.Lock()
+	defer a.smu.Unlock()
 	if a.idle != nil {
 		a.idle.Stop()
 	}
 	a.idle = time.AfterFunc(time.Duration(a.cfg.IdleMinutes)*idleUnit, a.Close)
 }
 
-// ensure makes sure a logged-in browser is running; call with a.mu held.
-func (a *Account) ensure() *Error {
+// start makes sure a logged-in browser is running. It takes the write lock, so it waits for calls in flight.
+func (a *Account) start() *Error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.dropIfDead()
-	if a.page == nil {
-		if err := a.launch(true); err != nil {
-			return errf(502, "%v", err)
-		}
-		if !a.loggedIn() {
-			a.closeLocked()
-			a.guard.Trip("not logged in or session expired")
-			return errf(401, "not logged in: click Log in in the web UI")
-		}
+	if a.page != nil {
+		return nil
 	}
-	a.armIdle()
+	if err := a.launch(true); err != nil {
+		return errf(502, "%v", err)
+	}
+	if !a.loggedIn() {
+		a.closeLocked()
+		a.guard.Trip("not logged in or session expired")
+		return errf(401, "not logged in: click Log in in the web UI")
+	}
 	return nil
 }
 
 // closeLocked closes the way a user leaves a page: go to about:blank, wait briefly, then close.
 func (a *Account) closeLocked() {
+	a.smu.Lock()
 	if a.idle != nil {
 		a.idle.Stop()
 		a.idle = nil
 	}
+	a.smu.Unlock()
 	if a.page != nil {
 		a.page.Goto("about:blank")
 		time.Sleep(500 * time.Millisecond)
@@ -305,11 +313,25 @@ func (a *Account) do(op func(browser.Page) (any, error)) (any, *Error) {
 	if err := a.guard.Admit(); err != nil {
 		return nil, err
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := a.ensure(); err != nil {
-		return nil, err
+
+	// Run under the read lock so calls overlap. If there is no live browser (never started, idle-closed, or it
+	// died) start one under the write lock and look again; a few rounds at most.
+	for round := 0; ; round++ {
+		a.mu.RLock()
+		if a.page != nil && !a.page.Closed() {
+			break
+		}
+		a.mu.RUnlock()
+		if round >= 3 {
+			return nil, errf(502, "the browser keeps closing")
+		}
+		if err := a.start(); err != nil {
+			return nil, err
+		}
 	}
+	defer a.mu.RUnlock()
+	a.armIdle()
+
 	out, err := op(a.page)
 	if err != nil {
 		return nil, errf(502, "%v", err)

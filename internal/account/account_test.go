@@ -3,6 +3,8 @@ package account
 import (
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -322,5 +324,78 @@ func TestBrowserIsReusedReplacedAndClosedWhenIdle(t *testing.T) {
 	}
 	if l.Launches != 3 {
 		t.Fatalf("the dead browser must be replaced, launches=%d", l.Launches)
+	}
+}
+
+// Calls share the one browser and run at the same time. Each fetch is held until all four are inside, so this
+// test cannot pass if calls were queued one behind another.
+func TestCallsRunInParallelOnOneBrowser(t *testing.T) {
+	var inflight int32
+	release := make(chan struct{})
+	page := &browsertest.Page{OnEval: func(expr string, arg []any) (any, error) {
+		switch {
+		case strings.Contains(expr, "LOGGEDIN"):
+			return true, nil
+		case strings.Contains(expr, "fetch("):
+			atomic.AddInt32(&inflight, 1)
+			<-release
+			return map[string]any{"status": 200, "body": "ok"}, nil
+		}
+		return nil, nil
+	}}
+	a, l := newTestAccount(t, dummy{}, page)
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := a.Fetch(plug.FetchReq{URL: "/x"}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	waitFor(t, "four calls inside the page at once", func() bool { return atomic.LoadInt32(&inflight) == 4 })
+	close(release)
+	wg.Wait()
+	if l.Launches != 1 {
+		t.Fatalf("parallel calls must share one browser, launches=%d", l.Launches)
+	}
+}
+
+// Closing the browser waits for calls still running instead of pulling the page out from under them.
+func TestCloseWaitsForCallsInFlight(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	page := &browsertest.Page{OnEval: func(expr string, arg []any) (any, error) {
+		switch {
+		case strings.Contains(expr, "LOGGEDIN"):
+			return true, nil
+		case strings.Contains(expr, "fetch("):
+			close(started)
+			<-release
+			return map[string]any{"status": 200, "body": "ok"}, nil
+		}
+		return nil, nil
+	}}
+	a, _ := newTestAccount(t, dummy{}, page)
+	result := make(chan error, 1)
+	go func() { _, err := a.Fetch(plug.FetchReq{URL: "/x"}); result <- err }()
+	<-started
+
+	closed := make(chan struct{})
+	go func() { a.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while a call was still running")
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(release)
+	if err := <-result; err != nil {
+		t.Fatalf("the running call must finish normally: %v", err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close never finished after the call ended")
 	}
 }

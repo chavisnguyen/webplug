@@ -153,15 +153,18 @@ Output is CSV in a single text block.
   - `Cursor` is set only on the **last row**; pass it back as `cursor` for the next page.
 - Conversations: `ID, Name, Purpose, Cursor`. `Name` is `@user` for a DM, `@mpdm-…` for a group DM, `#name` for a channel.
 
-Calls are serialised per account with at least **200 ms** between Slack requests (`SLACK_MIN_GAP_MS`), so a client
-running many parallel workers still looks like one steady person.
+Calls to Slack run **in parallel**: up to 4 at a time (`SLACK_CONCURRENCY`), and no two start closer than 50 ms
+apart (`SLACK_MIN_GAP_MS`). A client that fires many requests at once is therefore smoothed into a steady stream
+(about 13 calls a second at Slack's ~0.3 s latency) rather than hitting Slack in one burst. Measured on a real sync
+of 27 conversations and 114 threads (~200 calls): **38 s in parallel versus 117 s one at a time**, with identical
+output. If you see `ratelimited` errors or get logged out, dial it back, e.g. `SLACK_CONCURRENCY=1 SLACK_MIN_GAP_MS=500`.
 
 ## Safety model
 
 webplug assumes that anything that keeps hammering a logged-in session will get that session killed. The guard on
 every account exists to stop that, and it sits **below** the connectors so no connector can bypass it.
 
-- **Rate limit:** at most 300 calls per minute per account (`429` beyond that).
+- **Rate limit:** at most 1,500 calls per minute per account (`429` beyond that). This is a safety net well above the connector's own pacing, to catch a runaway loop.
 - **Circuit breaker:** the account **trips** on HTTP `401`/`403`, when a response contains one of the connector's
   `TripBody()` markers (Slack: `invalid_auth`, `not_authed`, `token_revoked`, `account_inactive`), or when the
   session turns out to be logged out. While tripped, every call is refused (`409`) until you log in again or clear
@@ -184,7 +187,8 @@ The breaker is held in memory: restarting webplug clears it.
 | `WEBPLUG_HOME` | `~/.webplug` | Data directory. |
 | `WEBPLUG_CAMOUFOX` | `$WEBPLUG_HOME/camoufox/Camoufox.app/Contents/MacOS/camoufox` | Camoufox executable. |
 | `WEBPLUG_TOKEN` | contents of `$WEBPLUG_HOME/token` | API token; generated on first run if unset. |
-| `SLACK_MIN_GAP_MS` | `200` | Minimum gap between Slack calls per account. |
+| `SLACK_MIN_GAP_MS` | `50` | Minimum gap between the starts of two Slack calls, per account. |
+| `SLACK_CONCURRENCY` | `4` | Maximum Slack calls in flight at once, per account. |
 
 Data directory layout:
 
@@ -197,7 +201,7 @@ Data directory layout:
     └── slack-mm/          browser profile: cookies, local storage (this is your logged-in session)
 ```
 
-Per-account config accepts `idle_minutes` (default `5`) and `rate_per_min` (default 300). Keep `profiles/` private:
+Per-account config accepts `idle_minutes` (default `5`) and `rate_per_min` (default 1500). Keep `profiles/` private:
 anyone who can read it can use your sessions.
 
 ## HTTP API
