@@ -21,7 +21,7 @@ func (dummy) Tools(plug.Session) []plug.Tool {
 	return []plug.Tool{{Name: "hello", Handler: func(map[string]any) (string, error) { return "hi", nil }}}
 }
 
-// page giả: LOGGEDIN → loggedIn; fetch → status/body do test quy định.
+// fake page: LOGGEDIN → loggedIn; fetch → the status/body the test chooses.
 func fakeWeb(loggedIn bool, status int, body string) *browsertest.Page {
 	return &browsertest.Page{OnEval: func(expr string, arg []any) (any, error) {
 		switch {
@@ -53,20 +53,20 @@ func TestGuard(t *testing.T) {
 	g := NewGuard(2)
 	for i := 0; i < 2; i++ {
 		if err := g.Admit(); err != nil {
-			t.Fatalf("lần %d phải qua: %v", i, err)
+			t.Fatalf("call %d should pass: %v", i, err)
 		}
 	}
 	if err := g.Admit(); err == nil || err.Code != 429 {
-		t.Fatalf("lần 3 phải bị 429, nhận %v", err)
+		t.Fatalf("call 3 should be 429, got %v", err)
 	}
 	g.hits = nil
 	g.Trip("test")
 	if err := g.Admit(); err == nil || err.Code != 409 {
-		t.Fatalf("cầu dao nhảy phải 409, nhận %v", err)
+		t.Fatalf("open breaker should be 409, got %v", err)
 	}
 	g.Reset()
 	if err := g.Admit(); err != nil {
-		t.Fatalf("sau reset phải qua: %v", err)
+		t.Fatalf("after reset it should pass: %v", err)
 	}
 }
 
@@ -77,30 +77,30 @@ func TestFetchOK(t *testing.T) {
 		t.Fatalf("fetch sai: %+v %v", res, err)
 	}
 	if l.Launches != 1 || !l.Headless[0] || l.Page.Visits[0] != "https://example.test/app" {
-		t.Fatalf("phải mở headless đúng 1 lần ở StartURL: %+v %v", l, l.Page.Visits)
+		t.Fatalf("should open headless exactly once at StartURL: %+v %v", l, l.Page.Visits)
 	}
 	a.Fetch(plug.FetchReq{URL: "/y"})
 	if l.Launches != 1 {
-		t.Fatal("lời gọi thứ hai phải dùng lại trình duyệt đang mở")
+		t.Fatal("the second call must reuse the open browser")
 	}
 }
 
 func TestTripsOnHTTP403(t *testing.T) {
 	a, _ := newTestAccount(t, dummy{}, fakeWeb(true, 403, ""))
 	if res, err := a.Fetch(plug.FetchReq{URL: "/x"}); err != nil || res.Status != 403 {
-		t.Fatalf("lời gọi đầu vẫn trả kết quả: %+v %v", res, err)
+		t.Fatalf("the first call still returns a result: %+v %v", res, err)
 	}
 	_, err := a.Fetch(plug.FetchReq{URL: "/x"})
 	var ae *Error
 	if !errors.As(err, &ae) || ae.Code != 409 {
-		t.Fatalf("sau 403 cầu dao phải chặn (409), nhận %v", err)
+		t.Fatalf("after a 403 the breaker must block (409), got %v", err)
 	}
 	if a.Status().Tripped == "" {
-		t.Fatal("Status phải báo tripped")
+		t.Fatal("Status must report tripped")
 	}
 	a.Reset()
 	if _, err := a.Fetch(plug.FetchReq{URL: "/x"}); err != nil {
-		t.Fatalf("sau Reset phải gọi lại được: %v", err)
+		t.Fatalf("after Reset calls must work again: %v", err)
 	}
 }
 
@@ -108,7 +108,7 @@ func TestTripsOnBodyMarker(t *testing.T) {
 	a, _ := newTestAccount(t, dummy{trip: []string{"invalid_auth"}}, fakeWeb(true, 200, `{"ok":false,"error":"invalid_auth"}`))
 	a.Fetch(plug.FetchReq{URL: "/x"})
 	if _, err := a.Fetch(plug.FetchReq{URL: "/x"}); err == nil {
-		t.Fatal("body chứa invalid_auth phải làm cầu dao nhảy")
+		t.Fatal("a body containing invalid_auth must trip the breaker")
 	}
 }
 
@@ -117,10 +117,10 @@ func TestNotLoggedIn(t *testing.T) {
 	_, err := a.Eval("1")
 	var ae *Error
 	if !errors.As(err, &ae) || ae.Code != 401 {
-		t.Fatalf("chưa đăng nhập phải 401, nhận %v", err)
+		t.Fatalf("not logged in should be 401, got %v", err)
 	}
 	if a.Status().Open {
-		t.Fatal("phải đóng trình duyệt khi chưa đăng nhập")
+		t.Fatal("the browser must close when not logged in")
 	}
 	_ = l
 }
@@ -134,10 +134,10 @@ func TestLoginClosesWhenLoggedIn(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if a.Status().LoggingIn || a.Status().Open {
-		t.Fatalf("đăng nhập xong phải tự đóng: %+v", a.Status())
+		t.Fatalf("login must close itself when done: %+v", a.Status())
 	}
 	if len(l.Headless) != 1 || l.Headless[0] {
-		t.Fatalf("login phải mở cửa sổ có giao diện: %v", l.Headless)
+		t.Fatalf("login must open a visible window: %v", l.Headless)
 	}
 }
 
@@ -146,28 +146,28 @@ func TestRegistry(t *testing.T) {
 	store := FileStore{Root: t.TempDir()}
 	reg, _ := NewRegistry(store, l, []plug.Connector{dummy{}})
 	if _, err := reg.Create("dummy", "Bad Name"); err == nil {
-		t.Fatal("tên sai phải bị từ chối")
+		t.Fatal("a bad name must be rejected")
 	}
 	if _, err := reg.Create("nope", "a"); err == nil {
-		t.Fatal("connector lạ phải bị từ chối")
+		t.Fatal("an unknown connector must be rejected")
 	}
 	a, err := reg.Create("dummy", "a")
 	if err != nil || a.Name != "dummy-a" {
-		t.Fatalf("phải tạo dummy-a: %v %v", a, err)
+		t.Fatalf("should create dummy-a: %v %v", a, err)
 	}
 	if _, err := reg.Create("dummy", "dummy-a"); err == nil {
-		t.Fatal("trùng tên phải bị từ chối")
+		t.Fatal("a duplicate name must be rejected")
 	}
-	// khởi động lại: tài khoản được nạp từ Store
+	// restart: accounts are loaded from the Store
 	reg2, _ := NewRegistry(store, l, []plug.Connector{dummy{}})
 	if reg2.Get("dummy-a") == nil {
-		t.Fatal("phải nạp lại tài khoản đã lưu")
+		t.Fatal("must reload the saved account")
 	}
 	if err := reg2.Remove("dummy-a"); err != nil || reg2.Get("dummy-a") != nil {
-		t.Fatalf("phải xóa được: %v", err)
+		t.Fatalf("should be able to delete: %v", err)
 	}
 	if left, _ := store.List(); len(left) != 0 {
-		t.Fatalf("Store phải sạch sau khi xóa: %v", left)
+		t.Fatalf("Store must be empty after delete: %v", left)
 	}
 }
 

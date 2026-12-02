@@ -9,7 +9,7 @@ import (
 	"github.com/chavisnguyen/webplug/plug"
 )
 
-// Session giả: trả dữ liệu cố định, không đụng Slack thật.
+// Fake Session: returns canned data and never touches the real Slack.
 type fake struct{ calls int }
 
 func (f *fake) Eval(string) (any, error) { return "xoxc-fake", nil }
@@ -24,7 +24,7 @@ func TestHistoryCompat(t *testing.T) {
 	s := &Slack{ses: &fake{}, gap: time.Millisecond, users: map[string]user{"U1": {"alice", "Alice A"}}}
 	tools := s.buildTools()
 	if len(tools) != 3 {
-		t.Fatalf("cần 3 tool, nhận %d", len(tools))
+		t.Fatalf("want 3 tools, got %d", len(tools))
 	}
 	out, err := tools[0].Handler(map[string]any{"channel_id": "C1", "limit": float64(2)})
 	if err != nil {
@@ -32,15 +32,15 @@ func TestHistoryCompat(t *testing.T) {
 	}
 	rows, err := csv.NewReader(strings.NewReader(out)).ReadAll()
 	if err != nil || len(rows) != 3 {
-		t.Fatalf("cần header + 2 dòng, nhận %v %v", rows, err)
+		t.Fatalf("want header + 2 rows, got %v %v", rows, err)
 	}
 	if strings.Join(rows[0], ",") != strings.Join(msgCols, ",") {
-		t.Fatalf("cột lệch: %v", rows[0])
+		t.Fatalf("columns differ: %v", rows[0])
 	}
 	if rows[1][0] != "1796184026.921919" || rows[1][2] != "alice" || rows[1][8] != "pray:1" || rows[1][7] != "2026-12-02T04:00:26Z" {
-		t.Fatalf("dòng 1 sai: %v", rows[1])
+		t.Fatalf("row 1 is wrong: %v", rows[1])
 	}
-	if rows[1][9] != "" || rows[2][9] != "CUR" { // Cursor chỉ ở dòng cuối
-		t.Fatalf("Cursor phải ở dòng cuối: %q %q", rows[1][9], rows[2][9])
+	if rows[1][9] != "" || rows[2][9] != "CUR" { // Cursor only on the last row
+		t.Fatalf("Cursor must be on the last row: %q %q", rows[1][9], rows[2][9])
 	}
 }

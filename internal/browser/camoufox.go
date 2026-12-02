@@ -4,7 +4,7 @@ import (
 	pw "github.com/mxschmitt/playwright-go"
 )
 
-// Camoufox là Launcher chạy Firefox đã chỉnh chống nhận diện qua Playwright.
+// Camoufox is a Launcher that runs a hardened, anti-fingerprinting Firefox through Playwright.
 type Camoufox struct {
 	run        *pw.Playwright
 	executable string

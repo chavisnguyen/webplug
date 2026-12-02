@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Tên tool và cột CSV giữ y hệt slack-mcp-server cũ để sync-slack-mm.go chỉ cần đổi URL.
+// Tool names and CSV columns match the older slack-mcp-server so existing scripts only need a new URL.
 
 var msgCols = []string{"MsgID", "UserID", "UserName", "RealName", "Channel", "ThreadTs", "Text", "Time", "Reactions", "Cursor"}
 
@@ -24,12 +24,12 @@ func (s *Slack) buildTools() []plug.Tool {
 	return []plug.Tool{
 		{
 			Name:        "conversations_history",
-			Description: "Tin nhắn của một kênh/DM, mới nhất trước. Trả CSV; cột Cursor ở dòng cuối dùng cho trang kế.",
+			Description: "Messages of a channel or DM, newest first. Returns CSV; the Cursor column on the last row is for the next page.",
 			InputSchema: obj(map[string]any{
-				"channel_id": str("ID kênh hoặc DM, vd C0123 hoặc D0123"),
-				"limit":      str("số tin tối đa mỗi trang, mặc định 50"),
-				"cursor":     str("giá trị cột Cursor của trang trước"),
-				"oldest":     str("chỉ lấy tin sau ts này (tùy chọn)"),
+				"channel_id": str("channel or DM ID, e.g. C0123 or D0123"),
+				"limit":      str("max messages per page, default 50"),
+				"cursor":     str("the Cursor column value from the previous page"),
+				"oldest":     str("only messages after this ts (optional)"),
 			}, "channel_id"),
 			Handler: func(a map[string]any) (string, error) {
 				f := url.Values{"channel": {arg(a, "channel_id")}, "limit": {limitOr(a, "50")}}
@@ -40,12 +40,12 @@ func (s *Slack) buildTools() []plug.Tool {
 		},
 		{
 			Name:        "conversations_replies",
-			Description: "Các tin trong một thread (gồm tin gốc), cũ nhất trước. Trả CSV.",
+			Description: "The messages of a thread (including the first one), oldest first. Returns CSV.",
 			InputSchema: obj(map[string]any{
-				"channel_id": str("ID kênh hoặc DM"),
-				"thread_ts":  str("ts của tin gốc thread"),
-				"limit":      str("số tin tối đa mỗi trang, mặc định 50"),
-				"cursor":     str("giá trị cột Cursor của trang trước"),
+				"channel_id": str("channel or DM ID"),
+				"thread_ts":  str("ts of the thread's first message"),
+				"limit":      str("max messages per page, default 50"),
+				"cursor":     str("the Cursor column value from the previous page"),
 			}, "channel_id", "thread_ts"),
 			Handler: func(a map[string]any) (string, error) {
 				f := url.Values{"channel": {arg(a, "channel_id")}, "ts": {arg(a, "thread_ts")}, "limit": {limitOr(a, "50")}}
@@ -55,11 +55,11 @@ func (s *Slack) buildTools() []plug.Tool {
 		},
 		{
 			Name:        "channels_me",
-			Description: "Các cuộc trò chuyện của chính bạn (mặc định DM và group DM). Trả CSV: ID, Name, Purpose, Cursor.",
+			Description: "Your own conversations (DMs and group DMs by default). Returns CSV: ID, Name, Purpose, Cursor.",
 			InputSchema: obj(map[string]any{
-				"channel_types": str("danh sách, vd im,mpim,public_channel,private_channel; mặc định im,mpim"),
-				"limit":         str("số dòng tối đa mỗi trang, mặc định 200"),
-				"cursor":        str("giá trị cột Cursor của trang trước"),
+				"channel_types": str("comma-separated, e.g. im,mpim,public_channel,private_channel; default im,mpim"),
+				"limit":         str("max rows per page, default 200"),
+				"cursor":        str("the Cursor column value from the previous page"),
 			}),
 			Handler: func(a map[string]any) (string, error) {
 				types := arg(a, "channel_types")
@@ -175,7 +175,7 @@ func toCSV(cols []string, rows [][]string) string {
 	return buf.String()
 }
 
-// arg đọc tham số chuỗi; chấp nhận cả số (client JSON hay gửi limit dạng số).
+// arg reads a string parameter; it also accepts numbers (JSON clients often send limit as a number).
 func arg(a map[string]any, k string) string {
 	switch v := a[k].(type) {
 	case string:

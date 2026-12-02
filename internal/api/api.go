@@ -1,4 +1,4 @@
-// Package api là lớp HTTP: trang quản lý, API quản lý /v1, và MCP tại /mcp/<tài khoản>.
+// Package api is the HTTP layer: the web UI, the /v1 management API, and MCP at /mcp/<account>.
 package api
 
 import (
@@ -17,16 +17,16 @@ import (
 
 type Server struct {
 	Accounts *account.Registry
-	UI       fs.FS  // giao diện đã build
-	Token    string // bảo vệ /v1; trang quản lý tự nhận token khi mở từ loopback
+	UI       fs.FS  // the built UI
+	Token    string // protects /v1; the web UI picks it up itself when opened from loopback
 }
 
 func (s *Server) Handler() http.Handler {
 	index, _ := fs.ReadFile(s.UI, "index.html")
 	mux := http.NewServeMux()
 
-	// Trang quản lý tự nhận token để người dùng không phải gõ. An toàn vì: (1) chỉ nhúng khi Host là
-	// loopback (chặn DNS rebinding), (2) trình duyệt không cho trang web khác đọc nội dung phản hồi này.
+	// The web UI picks up the token itself so the user never types it. Safe because: (1) it is only embedded when Host is
+	// loopback (blocks DNS rebinding), and (2) browsers do not let other web pages read this response.
 	mux.Handle("GET /{$}", loopback(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("content-type", "text/html; charset=utf-8")
 		w.Header().Set("cache-control", "no-store")
@@ -34,7 +34,7 @@ func (s *Server) Handler() http.Handler {
 	})))
 	mux.Handle("GET /assets/", loopback(http.FileServerFS(s.UI)))
 
-	// MCP: không cần token (client MCP không gửi), nhưng chỉ nhận Host loopback + JSON.
+	// MCP: no token needed (MCP clients don't send one), but only a loopback Host and JSON are accepted.
 	mux.Handle("/mcp/{name}", loopback(http.HandlerFunc(s.serveMCP)))
 	mux.Handle("/mcp", loopback(http.HandlerFunc(s.serveAllMCP)))
 
@@ -45,22 +45,22 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
 	a := s.Accounts.Get(r.PathValue("name"))
 	if a == nil {
-		http.Error(w, "không có tài khoản "+r.PathValue("name"), http.StatusNotFound)
+		http.Error(w, "no account "+r.PathValue("name"), http.StatusNotFound)
 		return
 	}
 	mcp.Serve(w, r, a.Tools())
 }
 
-// serveAllMCP gộp tool của nhiều tài khoản vào một MCP. Tên tool có tiền tố tài khoản
-// (slack-mm__conversations_history) nên AI luôn biết mình đang gọi tài khoản nào.
-// ?accounts=a,b chọn tập tài khoản; bỏ trống là tất cả. Tên lạ trong danh sách thì 404, không lờ đi.
+// serveAllMCP merges the tools of several accounts into one MCP. Tool names carry the account prefix
+// (slack-mm__conversations_history) so a model always knows which account it is calling.
+// ?accounts=a,b selects a subset; empty means all. An unknown name in the list is a 404, never silently ignored.
 func (s *Server) serveAllMCP(w http.ResponseWriter, r *http.Request) {
 	var accs []*account.Account
 	if q := strings.TrimSpace(r.URL.Query().Get("accounts")); q != "" {
 		for _, name := range strings.Split(q, ",") {
 			a := s.Accounts.Get(strings.TrimSpace(name))
 			if a == nil {
-				http.Error(w, "không có tài khoản "+name, http.StatusNotFound)
+				http.Error(w, "no account "+name, http.StatusNotFound)
 				return
 			}
 			accs = append(accs, a)
@@ -79,7 +79,7 @@ func (s *Server) serveAllMCP(w http.ResponseWriter, r *http.Request) {
 	mcp.Serve(w, r, tools)
 }
 
-// manage là API quản lý mà trang web dùng.
+// manage is the management API the web UI uses.
 func (s *Server) manage() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/connectors", s.listConnectors)
@@ -140,7 +140,7 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		reply(w, 400, map[string]string{"error": "JSON không hợp lệ"})
+		reply(w, 400, map[string]string{"error": "invalid JSON"})
 		return
 	}
 	a, err := s.Accounts.Create(r.PathValue("id"), in.Name)
@@ -151,19 +151,19 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, a.Status())
 }
 
-// withAccount tra tài khoản theo tên trong đường dẫn rồi chạy handler.
+// withAccount looks up the account named in the path, then runs the handler.
 func (s *Server) withAccount(h func(http.ResponseWriter, *http.Request, *account.Account)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		a := s.Accounts.Get(r.PathValue("name"))
 		if a == nil {
-			reply(w, 404, map[string]string{"error": "không có tài khoản " + r.PathValue("name")})
+			reply(w, 404, map[string]string{"error": "no account " + r.PathValue("name")})
 			return
 		}
 		h(w, r, a)
 	}
 }
 
-// loopbackHost: Host phải là 127.0.0.1, localhost hoặc [::1]; tên miền lạ trỏ về máy bạn (DNS rebinding) bị loại.
+// loopbackHost: Host must be 127.0.0.1, localhost or [::1]; a foreign domain pointing at your machine (DNS rebinding) is rejected.
 func loopbackHost(r *http.Request) bool {
 	h := r.Host
 	if i := strings.LastIndex(h, ":"); i >= 0 && !strings.HasSuffix(h, "]") {
@@ -175,7 +175,7 @@ func loopbackHost(r *http.Request) bool {
 func loopback(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !loopbackHost(r) {
-			http.Error(w, "chỉ truy cập qua 127.0.0.1 hoặc localhost", http.StatusForbidden)
+			http.Error(w, "only reachable via 127.0.0.1 or localhost", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -186,7 +186,7 @@ func (s *Server) bearer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) != 1 {
-			reply(w, 401, map[string]string{"error": "thiếu hoặc sai token"})
+			reply(w, 401, map[string]string{"error": "missing or wrong token"})
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -199,7 +199,7 @@ func reply(w http.ResponseWriter, code int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// fail trả lỗi với mã HTTP lấy từ account.Error (mặc định 500).
+// fail replies with the HTTP status carried by account.Error (default 500).
 func fail(w http.ResponseWriter, err error) {
 	code := 500
 	var ae *account.Error

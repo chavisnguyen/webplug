@@ -1,5 +1,5 @@
-// Package slack là connector Slack: đọc tin nhắn qua Web API của Slack, gọi từ TRONG trang web đã đăng nhập.
-// Tên tool và cột CSV giữ y hệt slack-mcp-server cũ để sync-slack-mm.go chỉ cần đổi URL.
+// Package slack is the Slack connector: it reads messages through Slack's web API, called from INSIDE the logged-in page.
+// Tool names and CSV columns match the older slack-mcp-server so existing scripts only need a new URL.
 package slack
 
 import (
@@ -15,7 +15,7 @@ import (
 	"github.com/chavisnguyen/webplug/plug"
 )
 
-// xoxc nằm trong localStorage của chính phiên; lấy workspace đầu tiên của phiên.
+// The xoxc token lives in the session's own localStorage; take the first workspace of the session.
 const tokenJS = `(Object.values(JSON.parse(localStorage.localConfig_v2).teams)[0]||{}).token||''`
 
 type conn struct{}
@@ -39,8 +39,8 @@ func (conn) Tools(s plug.Session) []plug.Tool {
 	return sl.buildTools()
 }
 
-// Slack là trạng thái của MỘT tài khoản. Mọi call đi qua một mutex và cách nhau tối thiểu gap: dù client
-// chạy nhiều worker song song, Slack chỉ thấy nhịp đều của một người dùng.
+// Slack is the state of ONE account. Every call goes through a mutex and is spaced at least gap apart, so even a client
+// running many parallel workers looks to Slack like one steady person.
 type Slack struct {
 	ses plug.Session
 	gap time.Duration
@@ -53,7 +53,7 @@ type Slack struct {
 
 type user struct{ Name, Real string }
 
-// api gọi đúng một method Slack, không retry. Trả nguyên body JSON khi ok:true.
+// api calls exactly one Slack method, with no retry. It returns the raw JSON body when ok is true.
 func (s *Slack) api(method string, form url.Values) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -68,7 +68,7 @@ func (s *Slack) api(method string, form url.Values) ([]byte, error) {
 		}
 		tok, _ := v.(string)
 		if !strings.HasPrefix(tok, "xox") {
-			return nil, fmt.Errorf("chưa đăng nhập Slack: bấm Đăng nhập trên trang quản lý")
+			return nil, fmt.Errorf("not logged in to Slack: click Log in in the web UI")
 		}
 		s.token = tok
 	}
@@ -95,7 +95,7 @@ func (s *Slack) api(method string, form url.Values) ([]byte, error) {
 	return []byte(res.Body), nil
 }
 
-// userOf tra và nhớ tên người dùng; lỗi thì trả rỗng (không làm hỏng cả trang tin nhắn).
+// userOf looks up and caches a user's name; on error it returns empty (it must not break a whole page of messages).
 func (s *Slack) userOf(id string) user {
 	s.mu.Lock()
 	u, ok := s.users[id]

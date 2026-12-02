@@ -1,13 +1,13 @@
 .PHONY: build web web-dev run test token
 
-# web/dist được commit sẵn, nên `go build` không cần Node. Chỉ chạy `make web` khi sửa giao diện.
+# web/dist is committed, so `go build` needs no Node. Run `make web` only after changing the UI.
 build:
 	go build -o webplug ./cmd/webplug
 
 web:
 	cd web && vp install && vp build
 
-# sửa giao diện có hot reload: chạy `make run` ở terminal khác, mở http://localhost:5173
+# UI with hot reload: run `make run` in another terminal, then open http://localhost:5173
 web-dev:
 	cd web && vp dev
 
@@ -17,6 +17,6 @@ run: build
 test:
 	go test ./...
 
-# in token (chỉ cần khi gọi API /v1 bằng tay; trang web tự nhận token)
+# print the token (only needed to call /v1 by hand; the web page picks it up itself)
 token:
 	@cat ~/.webplug/token

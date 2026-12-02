@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Error mang mã HTTP để lớp API trả đúng trạng thái.
+// Error carries an HTTP status so the API layer can answer with the right code.
 type Error struct {
 	Code int
 	Msg  string
@@ -16,9 +16,9 @@ func (e *Error) Error() string { return e.Msg }
 
 func errf(code int, format string, a ...any) *Error { return &Error{code, fmt.Sprintf(format, a...)} }
 
-// Guard là bảo vệ của một tài khoản: giới hạn tốc độ và cầu dao.
-// Cầu dao nhảy thì từ chối mọi lời gọi cho tới khi người dùng Reset. Không có retry ở bất kỳ tầng nào.
-// ponytail: chỉ giữ trong bộ nhớ; restart webplug là reset, lưu xuống đĩa nếu cần.
+// Guard protects one account: a rate limit and a circuit breaker.
+// Once the breaker trips, every call is refused until the user resets it. There are no retries at any layer.
+// ponytail: held in memory only; restarting webplug resets it. Persist to disk if that ever matters.
 type Guard struct {
 	mu      sync.Mutex
 	rate    int
@@ -29,22 +29,22 @@ type Guard struct {
 
 func NewGuard(ratePerMin int) *Guard { return &Guard{rate: ratePerMin} }
 
-// Admit cho qua hoặc trả lỗi (409 cầu dao, 429 quá tốc độ). Cho qua thì tính vào số lời gọi.
+// Admit lets a call through or returns an error (409 breaker open, 429 over the rate). Admitted calls count toward the rate.
 func (g *Guard) Admit() *Error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.tripped != "" {
-		return errf(409, "cầu dao đã nhảy (%s): đăng nhập lại hoặc bỏ cảnh báo trên trang quản lý", g.tripped)
+		return errf(409, "circuit breaker is open (%s): log in again or clear the warning in the web UI", g.tripped)
 	}
 	if len(g.recent()) >= g.rate {
-		return errf(429, "vượt %d lời gọi/phút", g.rate)
+		return errf(429, "over %d calls/minute", g.rate)
 	}
 	g.hits = append(g.hits, time.Now())
 	g.last = time.Now()
 	return nil
 }
 
-func (g *Guard) recent() []time.Time { // gọi khi đang giữ mu
+func (g *Guard) recent() []time.Time { // call with mu held
 	cut := time.Now().Add(-time.Minute)
 	i := 0
 	for i < len(g.hits) && g.hits[i].Before(cut) {

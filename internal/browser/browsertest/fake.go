@@ -1,11 +1,11 @@
-// Package browsertest là trình duyệt giả cho test: không mở gì thật, trả dữ liệu do test quy định.
+// Package browsertest is a fake browser for tests: it opens nothing and returns whatever the test says.
 package browsertest
 
 import "github.com/chavisnguyen/webplug/internal/browser"
 
 type Page struct {
 	OnEval func(expr string, arg []any) (any, error)
-	Gone   bool // giả lập người dùng đóng cửa sổ
+	Gone   bool // simulates the user closing the window
 	Visits []string
 }
 

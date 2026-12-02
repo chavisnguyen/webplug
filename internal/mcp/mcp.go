@@ -1,8 +1,8 @@
-// Package mcp là máy chủ MCP dùng chung cho mọi connector: nhận một danh sách tool rồi phục vụ giao thức.
-// Connector chỉ cung cấp tool, không phải viết máy chủ.
+// Package mcp is the MCP server shared by all connectors: it takes a list of tools and speaks the protocol.
+// A connector only supplies tools; it never writes a server.
 //
-// MCP tối thiểu qua HTTP: JSON-RPC một chiều, trả JSON thường (không SSE), có Mcp-Session-Id.
-// Đủ cho Claude Code và cho client cũ sync-slack-mm.go.
+// Minimal MCP over HTTP: one-way JSON-RPC, plain JSON replies (no SSE), with an Mcp-Session-Id header.
+// Enough for Claude Code and for the old sync-slack-mm.go client.
 package mcp
 
 import (
@@ -21,24 +21,24 @@ type request struct {
 	Params json.RawMessage `json:"params"`
 }
 
-// Serve trả lời một lời gọi MCP bằng bộ tool đã cho.
+// Serve answers one MCP request using the given tools.
 func Serve(w http.ResponseWriter, r *http.Request, tools []plug.Tool) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
-		http.Error(w, "chỉ hỗ trợ POST", http.StatusMethodNotAllowed)
+		http.Error(w, "only POST is supported", http.StatusMethodNotAllowed)
 		return
 	}
-	// Bắt buộc application/json: trang web lạ không gửi được kiểu này mà không qua preflight CORS (bị chặn).
+	// application/json is mandatory: a foreign web page cannot send that content type cross-origin without a CORS preflight (which is blocked).
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-		http.Error(w, "cần Content-Type: application/json", http.StatusUnsupportedMediaType)
+		http.Error(w, "Content-Type: application/json required", http.StatusUnsupportedMediaType)
 		return
 	}
 	var req request
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		fail(w, nil, -32700, "JSON không hợp lệ")
+		fail(w, nil, -32700, "invalid JSON")
 		return
 	}
-	if len(req.ID) == 0 { // notification, vd notifications/initialized
+	if len(req.ID) == 0 { // notification, e.g. notifications/initialized
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -66,7 +66,7 @@ func Serve(w http.ResponseWriter, r *http.Request, tools []plug.Tool) {
 	case "tools/call":
 		call(w, req, tools)
 	default:
-		fail(w, req.ID, -32601, "không hỗ trợ "+req.Method)
+		fail(w, req.ID, -32601, "unsupported method "+req.Method)
 	}
 }
 
@@ -76,7 +76,7 @@ func call(w http.ResponseWriter, req request, tools []plug.Tool) {
 		Arguments map[string]any `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &p); err != nil {
-		fail(w, req.ID, -32602, "params không hợp lệ")
+		fail(w, req.ID, -32602, "invalid params")
 		return
 	}
 	for _, t := range tools {
@@ -84,7 +84,7 @@ func call(w http.ResponseWriter, req request, tools []plug.Tool) {
 			continue
 		}
 		text, err := t.Handler(p.Arguments)
-		if err != nil { // lỗi của tool trả trong kết quả, không phải lỗi giao thức
+		if err != nil { // a tool's own error goes in the result, not as a protocol error
 			text = err.Error()
 		}
 		ok(w, req.ID, map[string]any{
@@ -93,7 +93,7 @@ func call(w http.ResponseWriter, req request, tools []plug.Tool) {
 		})
 		return
 	}
-	fail(w, req.ID, -32602, "không có tool "+p.Name)
+	fail(w, req.ID, -32602, "no such tool "+p.Name)
 }
 
 func ok(w http.ResponseWriter, id json.RawMessage, result any) {

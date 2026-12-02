@@ -11,8 +11,8 @@ import (
 	"github.com/chavisnguyen/webplug/plug"
 )
 
-// Registry giữ danh sách connector và các tài khoản. Phụ thuộc vào interface Store và Launcher,
-// nên test được mà không cần đĩa hay trình duyệt thật.
+// Registry holds the connectors and the accounts. It depends on the Store and Launcher interfaces,
+// so it can be tested without a disk or a real browser.
 type Registry struct {
 	store      Store
 	launcher   browser.Launcher
@@ -34,7 +34,7 @@ func NewRegistry(store Store, l browser.Launcher, conns []plug.Connector) (*Regi
 	for name, cfg := range saved {
 		conn := r.connectors[cfg.Connector]
 		if conn == nil {
-			fmt.Fprintf(os.Stderr, "bỏ qua %s: không có connector %q\n", name, cfg.Connector)
+			fmt.Fprintf(os.Stderr, "skipping %s: no connector %q\n", name, cfg.Connector)
 			continue
 		}
 		r.accounts[name] = newAccount(name, cfg, conn, l, store.DataDir(name))
@@ -57,7 +57,7 @@ func (r *Registry) Get(name string) *Account {
 	return r.accounts[name]
 }
 
-// All trả mọi tài khoản, sắp theo tên.
+// All returns every account, sorted by name.
 func (r *Registry) All() []*Account {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -82,23 +82,23 @@ func (r *Registry) AccountsOf(connID string) []*Account {
 	return out
 }
 
-// Create thêm một tài khoản cho connector; short "mm" → "slack-mm".
+// Create adds an account for a connector; short "mm" becomes "slack-mm".
 func (r *Registry) Create(connID, short string) (*Account, error) {
 	conn := r.connectors[connID]
 	if conn == nil {
-		return nil, errf(404, "không có connector %q", connID)
+		return nil, errf(404, "no connector %q", connID)
 	}
 	name := strings.ToLower(strings.TrimSpace(short))
 	if !strings.HasPrefix(name, connID+"-") {
 		name = connID + "-" + name
 	}
 	if !validName(name) || name == connID+"-" {
-		return nil, errf(400, "tên chỉ gồm a-z 0-9 - _")
+		return nil, errf(400, "name may only contain a-z 0-9 - _")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.accounts[name] != nil {
-		return nil, errf(409, "đã có tài khoản %s", name)
+		return nil, errf(409, "account %s already exists", name)
 	}
 	cfg := Config{Connector: connID}
 	if err := r.store.Save(name, cfg); err != nil {
@@ -109,11 +109,11 @@ func (r *Registry) Create(connID, short string) (*Account, error) {
 	return a, nil
 }
 
-// Remove xóa tài khoản và toàn bộ phiên đăng nhập của nó.
+// Remove deletes an account and its entire saved login session.
 func (r *Registry) Remove(name string) error {
 	a := r.Get(name)
 	if a == nil {
-		return errf(404, "không có tài khoản %q", name)
+		return errf(404, "no account %q", name)
 	}
 	a.Close()
 	r.mu.Lock()

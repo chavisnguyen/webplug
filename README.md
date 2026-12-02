@@ -286,8 +286,6 @@ tests.
 ## Limitations
 
 - **Camoufox is not downloaded automatically** and the default path assumes the macOS app bundle.
-- **The web UI text, error messages and code comments are still in Vietnamese** (this README is the English
-  documentation; the UI buttons referred to above are labelled in Vietnamese for now).
 - **No external connector API.** Connectors are compiled in; adding one means rebuilding. (An HTTP registration API
   was removed when everything was merged into one binary.)
 - **Slack is read-only** and returns only a message's `text`. Messages posted by bots whose content lives in

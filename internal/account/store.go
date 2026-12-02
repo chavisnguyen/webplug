@@ -8,11 +8,11 @@ import (
 	"strings"
 )
 
-// Config là phần lưu lại của một tài khoản.
+// Config is the persisted part of an account.
 type Config struct {
 	Connector   string `json:"connector"`
-	IdleMinutes int    `json:"idle_minutes,omitempty"` // tự đóng trình duyệt sau chừng này phút rảnh (mặc định 15)
-	RatePerMin  int    `json:"rate_per_min,omitempty"` // tối đa lời gọi/phút (mặc định 120)
+	IdleMinutes int    `json:"idle_minutes,omitempty"` // close the browser after this many idle minutes (default 15)
+	RatePerMin  int    `json:"rate_per_min,omitempty"` // max calls per minute (default 120)
 }
 
 func (c *Config) defaults() {
@@ -24,15 +24,15 @@ func (c *Config) defaults() {
 	}
 }
 
-// Store là nơi lưu danh sách tài khoản và thư mục dữ liệu trình duyệt của từng tài khoản.
+// Store holds the list of accounts and each account's browser data directory.
 type Store interface {
 	List() (map[string]Config, error)
 	Save(name string, c Config) error
-	Delete(name string) error // xóa cả cấu hình lẫn dữ liệu trình duyệt (phiên đăng nhập)
+	Delete(name string) error // removes both the config and the browser data (the saved login session)
 	DataDir(name string) string
 }
 
-// FileStore lưu trong Root: <tên>.json là cấu hình, <tên>/ là dữ liệu trình duyệt.
+// FileStore keeps <name>.json (config) and <name>/ (browser data) under Root.
 type FileStore struct{ Root string }
 
 var _ Store = FileStore{}

@@ -1,6 +1,6 @@
-// webplug: khung cắm connector cho các website cần đăng nhập (Slack, WhatsApp, ...).
-// Giữ phiên trình duyệt thật (Camoufox) theo tài khoản, có trang web để đăng nhập, và phục vụ mỗi tài khoản
-// thành một MCP server tại /mcp/<tài khoản>. File này chỉ nối các phần lại với nhau.
+// webplug: a plug-in framework for websites that need a login (Slack, WhatsApp, ...).
+// Keeps a real browser session (Camoufox) per account, has a web page for logging in, and serves each account
+// as an MCP server at /mcp/<account>. This file only wires the parts together.
 package main
 
 import (
@@ -22,7 +22,7 @@ import (
 	"github.com/chavisnguyen/webplug/web"
 )
 
-// Thêm connector mới: viết package theo interface plug.Connector rồi thêm một dòng vào đây.
+// Adding a connector: write a package implementing plug.Connector, then add one line here.
 func connectors() []plug.Connector {
 	return []plug.Connector{slack.New()}
 }
@@ -32,7 +32,7 @@ func main() {
 	dir := env("WEBPLUG_HOME", filepath.Join(home, ".webplug"))
 	addr := env("WEBPLUG_ADDR", "127.0.0.1:3030")
 	if !strings.HasPrefix(addr, "127.0.0.1:") && !strings.HasPrefix(addr, "localhost:") {
-		die(fmt.Errorf("WEBPLUG_ADDR phải là 127.0.0.1 hoặc localhost, nhận %q", addr))
+		die(fmt.Errorf("WEBPLUG_ADDR must be 127.0.0.1 or localhost, got %q", addr))
 	}
 
 	cf, err := browser.NewCamoufox(env("WEBPLUG_CAMOUFOX", filepath.Join(dir, "camoufox/Camoufox.app/Contents/MacOS/camoufox")))
@@ -61,7 +61,7 @@ func env(k, def string) string {
 	return def
 }
 
-// loadToken lấy từ WEBPLUG_TOKEN hoặc ~/.webplug/token, tạo mới (0600) nếu chưa có.
+// loadToken reads WEBPLUG_TOKEN or ~/.webplug/token, creating it (mode 0600) if missing.
 func loadToken(dir string) string {
 	if t := os.Getenv("WEBPLUG_TOKEN"); t != "" {
 		return t
@@ -80,7 +80,7 @@ func loadToken(dir string) string {
 
 func die(err error) {
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "lỗi:", err)
+		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }

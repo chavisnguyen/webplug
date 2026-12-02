@@ -1,6 +1,6 @@
-// Package plug là interface duy nhất mà một connector cần biết.
-// Connector không đụng tới trình duyệt, đăng nhập hay giới hạn tốc độ: webplug lo hết, connector chỉ khai báo
-// "trang nào, đăng nhập chưa" và cung cấp các tool MCP, gọi web qua Session.
+// Package plug is the only interface a connector needs to know.
+// A connector never touches the browser, login or rate limiting: webplug does all of that. A connector only declares
+// "which page, and am I logged in" and provides MCP tools that call the web through a Session.
 package plug
 
 type FetchReq struct {
@@ -15,11 +15,11 @@ type FetchRes struct {
 	Body   string `json:"body"`
 }
 
-// Session là một tài khoản đã đăng nhập; mọi lời gọi chạy TRONG trang của trình duyệt thật.
-// Không retry. Cầu dao nhảy hoặc quá tốc độ thì trả lỗi.
+// Session is a logged-in account; every call runs INSIDE the real browser's page.
+// No retries. When the breaker is open or the rate limit is hit, calls return an error.
 type Session interface {
-	Eval(expr string) (any, error)    // biểu thức JS (có thể async), trả giá trị
-	Fetch(FetchReq) (FetchRes, error) // fetch từ trong trang, mang cookie của phiên
+	Eval(expr string) (any, error)    // JS expression (may be async), returns its value
+	Fetch(FetchReq) (FetchRes, error) // fetch() from inside the page, carrying the session's cookies
 }
 
 type Tool struct {
@@ -30,10 +30,10 @@ type Tool struct {
 }
 
 type Connector interface {
-	ID() string             // "slack"; cũng là tiền tố tên tài khoản: slack-mm
-	Name() string           // "Slack", hiện trên trang web
-	StartURL() string       // trang mở ra khi đăng nhập
-	LoggedInJS() string     // biểu thức JS, đúng khi đã đăng nhập
-	TripBody() []string     // chuỗi trong response nghĩa là phiên chết (vd "invalid_auth") → cầu dao nhảy
-	Tools(s Session) []Tool // gọi một lần cho mỗi tài khoản
+	ID() string             // "slack"; also the prefix of account names: slack-mm
+	Name() string           // "Slack", shown in the web UI
+	StartURL() string       // page opened for logging in
+	LoggedInJS() string     // JS expression, true once logged in
+	TripBody() []string     // response text meaning the session is dead (e.g. "invalid_auth") → breaker trips
+	Tools(s Session) []Tool // called once per account
 }
