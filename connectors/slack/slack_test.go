@@ -2,6 +2,7 @@ package slack
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -42,5 +43,66 @@ func TestHistoryCompat(t *testing.T) {
 	}
 	if rows[1][9] != "" || rows[2][9] != "CUR" { // Cursor only on the last row
 		t.Fatalf("Cursor must be on the last row: %q %q", rows[1][9], rows[2][9])
+	}
+}
+
+func TestProcessTextMatchesOldServer(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"labelled link in the middle gets a comma", "see <https://x.test/pr/1|x.test/pr/1> now", "see https://x.test/pr/1 - x.test/pr/1, now"},
+		{"labelled link at the end has no comma", "open <https://x.test/a|A>", "open https://x.test/a - A"},
+		{"markdown link", "see [A](https://x.test/a) now", "see https://x.test/a - A, now"},
+		{"bare link, mention, channel and mailto are untouched", "hi <@U123> <#C456> <https://x.test/a> <mailto:a@b.c|a@b.c>", "hi <@U123> <#C456> <https://x.test/a> <mailto:a@b.c|a@b.c>"},
+		{"trim and collapse spaces", "  pushed \t  now \n\n", "pushed now"},
+		{"control and zero-width characters are removed", "a\u200bb\x01c\u202ed", "abcd"},
+	}
+	for _, c := range cases {
+		if got := processText(c.in); got != c.want {
+			t.Errorf("%s: processText(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+}
+
+func decode(t *testing.T, js string) message {
+	t.Helper()
+	var m message
+	if err := json.Unmarshal([]byte(js), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestMessageTextBlocksAndAttachments(t *testing.T) {
+	// no text: the blocks are used (links by their label, mentions skipped)
+	m := decode(t, `{"text":"","blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
+		{"type":"text","text":"Deploy "},{"type":"link","url":"https://x.test/d","text":"build 12"},{"type":"user","user_id":"U1"},{"type":"broadcast","range":"here"}]}]}]}`)
+	if got, want := messageText(m), "Deploy build 12@here"; got != want {
+		t.Errorf("blocks: got %q, want %q", got, want)
+	}
+	// a section block and a header
+	m = decode(t, `{"text":"","blocks":[{"type":"header","text":{"type":"plain_text","text":"Alert"}},{"type":"section","text":{"type":"mrkdwn","text":"disk full"},"fields":[{"type":"mrkdwn","text":"host: a1"}]}]}`)
+	if got, want := messageText(m), "Alert disk full host: a1"; got != want {
+		t.Errorf("section: got %q, want %q", got, want)
+	}
+	// text plus an attachment: ". " then the attachment pieces joined with "; ", its blocks under "Blocks:"
+	m = decode(t, `{"text":"please work on this ticket","attachments":[{"title":"CUR-1","title_link":"https://j.test/CUR-1","text":"fix it\nnow","footer":"Jira","ts":1700000000,
+		"blocks":[{"type":"section","text":{"type":"mrkdwn","text":"*status*"}}]}]}`)
+	// the title is built as a markdown link, which the link step then rewrites as "url - label," (odd, but what
+	// the older server produced, e.g. "https://.../CUR-31269 - [VISA] Enhancement ...")
+	want := "please work on this ticket. Title: https://j.test/CUR-1 - CUR-1,; Text: fix it now; Footer: Jira @ 2023-11-14T22:13:20Z; Blocks: *status*"
+	if got := messageText(m); got != want {
+		t.Errorf("attachment:\n got %q\nwant %q", got, want)
+	}
+	// quirk kept: an attachment that produces nothing still adds the separator, which is then trimmed away
+	m = decode(t, `{"text":"hello","attachments":[{}]}`)
+	if got := messageText(m); got != "hello." {
+		t.Errorf("empty attachment: got %q, want %q", got, "hello.")
+	}
+}
+
+func TestOnlyMessagesTheOldServerReturned(t *testing.T) {
+	for st, want := range map[string]bool{"": true, "bot_message": true, "thread_broadcast": true, "channel_join": false, "channel_topic": false, "pinned_item": false} {
+		if got := decode(t, `{"subtype":"`+st+`"}`).keep(); got != want {
+			t.Errorf("subtype %q: keep=%v, want %v", st, got, want)
+		}
 	}
 }

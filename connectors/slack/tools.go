@@ -80,42 +80,42 @@ func (s *Slack) messages(method string, f url.Values, channel string) (string, e
 		return "", err
 	}
 	var r struct {
-		Messages []struct {
-			User      string `json:"user"`
-			BotID     string `json:"bot_id"`
-			Username  string `json:"username"`
-			Ts        string `json:"ts"`
-			ThreadTs  string `json:"thread_ts"`
-			Text      string `json:"text"`
-			Reactions []struct {
-				Name  string `json:"name"`
-				Count int    `json:"count"`
-			} `json:"reactions"`
-		} `json:"messages"`
-		Meta struct {
+		Messages []message `json:"messages"`
+		Meta     struct {
 			Next string `json:"next_cursor"`
 		} `json:"response_metadata"`
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
 		return "", err
 	}
-	rows := make([][]string, 0, len(r.Messages))
-	for i, m := range r.Messages {
-		u := s.userOf(m.User)
-		if u.Name == "" {
-			u.Name = m.Username // bot
+	var rows [][]string
+	for _, m := range r.Messages {
+		if !m.keep() { // channel joins, topic changes and other activity are not returned
+			continue
 		}
+		name, real := s.names(m)
 		var rx []string
 		for _, x := range m.Reactions {
 			rx = append(rx, fmt.Sprintf("%s:%d", x.Name, x.Count))
 		}
-		cur := ""
-		if i == len(r.Messages)-1 {
-			cur = r.Meta.Next
-		}
-		rows = append(rows, []string{m.Ts, m.User, u.Name, u.Real, channel, m.ThreadTs, m.Text, slackTime(m.Ts), strings.Join(rx, "|"), cur})
+		rows = append(rows, []string{m.Ts, m.User, name, real, channel, m.ThreadTs, messageText(m), slackTime(m.Ts), strings.Join(rx, "|"), ""})
+	}
+	if n := len(rows); n > 0 {
+		rows[n-1][9] = r.Meta.Next // the cursor rides on the last row returned
 	}
 	return toCSV(msgCols, rows), nil
+}
+
+// names returns the user name and real name shown for a message: the resolved user, else the bot's username
+// for bot messages, else the raw user ID (as the older server did).
+func (s *Slack) names(m message) (string, string) {
+	if u, ok := s.lookup(m.User); ok {
+		return u.Name, u.Real
+	}
+	if m.Subtype == "bot_message" {
+		return m.Username, m.Username
+	}
+	return m.User, m.User
 }
 
 func (s *Slack) myChannels(f url.Values) (string, error) {

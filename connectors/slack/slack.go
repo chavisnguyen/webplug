@@ -52,6 +52,8 @@ type Slack struct {
 	last  time.Time
 	token string
 	users map[string]user
+	// IDs that could not be resolved, so they are not looked up again
+	unresolved map[string]bool
 }
 
 type user struct{ Name, Real string }
@@ -98,28 +100,54 @@ func (s *Slack) api(method string, form url.Values) ([]byte, error) {
 	return []byte(res.Body), nil
 }
 
-// userOf looks up and caches a user's name; on error it returns empty (it must not break a whole page of messages).
-func (s *Slack) userOf(id string) user {
-	s.mu.Lock()
-	u, ok := s.users[id]
-	s.mu.Unlock()
-	if ok || id == "" {
-		return u
+// lookup resolves a user ID to a name, remembering the answer (also a failed one, so it is tried once).
+func (s *Slack) lookup(id string) (user, bool) {
+	if id == "" {
+		return user{}, false
 	}
-	if b, err := s.api("users.info", url.Values{"user": {id}}); err == nil {
-		var r struct {
-			User struct {
-				Name    string `json:"name"`
-				Profile struct {
-					RealName string `json:"real_name"`
-				} `json:"profile"`
-			} `json:"user"`
-		}
+	s.mu.Lock()
+	u, found := s.users[id]
+	failed := s.unresolved[id]
+	s.mu.Unlock()
+	if found {
+		return u, true
+	}
+	if failed {
+		return user{}, false
+	}
+	b, err := s.api("users.info", url.Values{"user": {id}})
+	var r struct {
+		User struct {
+			Name     string `json:"name"`
+			RealName string `json:"real_name"`
+			Profile  struct {
+				RealName string `json:"real_name"`
+			} `json:"profile"`
+		} `json:"user"`
+	}
+	if err == nil {
 		json.Unmarshal(b, &r)
-		u = user{Name: r.User.Name, Real: r.User.Profile.RealName}
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil || r.User.Name == "" {
+		if s.unresolved == nil {
+			s.unresolved = map[string]bool{}
+		}
+		s.unresolved[id] = true
+		return user{}, false
+	}
+	real := r.User.RealName
+	if real == "" {
+		real = r.User.Profile.RealName
+	}
+	u = user{Name: r.User.Name, Real: real}
 	s.users[id] = u
-	s.mu.Unlock()
+	return u, true
+}
+
+// userOf is lookup for callers that only want names (empty when unknown).
+func (s *Slack) userOf(id string) user {
+	u, _ := s.lookup(id)
 	return u
 }

@@ -144,7 +144,12 @@ Output is CSV in a single text block.
 
 - Messages: `MsgID, UserID, UserName, RealName, Channel, ThreadTs, Text, Time, Reactions, Cursor`
   - `Time` is RFC 3339 UTC (`2026-08-17T08:01:00Z`); `Reactions` is `name:count|name:count`.
-  - `Text` is Slack's raw mrkdwn (`<@U123>`, `<#C123>`, `<mailto:…|…>`); it is not resolved.
+  - `Text` is built the way the older `slack-mcp-server` built it, so existing files do not churn: the message text, or
+    its blocks if the text is empty, followed by `. ` and its attachments (`Title: …; Text: …; Blocks: …`). Labelled
+    links `<url|label>` become `url - label,` (no comma when the link ends the text); bare links, mentions
+    (`<@U123>`, `<#C123>`) and `mailto:` links stay as Slack sends them. Whitespace is collapsed and trimmed. System
+    messages (joins, topic changes, …) are not returned. An unresolved user shows as its raw ID; bot messages show
+    their `username`. (Email-file metadata is not reproduced.)
   - `Cursor` is set only on the **last row**; pass it back as `cursor` for the next page.
 - Conversations: `ID, Name, Purpose, Cursor`. `Name` is `@user` for a DM, `@mpdm-…` for a group DM, `#name` for a channel.
 
@@ -301,8 +306,7 @@ tests.
   [Quick start](#quick-start).
 - **No external connector API.** Connectors are compiled in; adding one means rebuilding. (An HTTP registration API
   was removed when everything was merged into one binary.)
-- **Slack is read-only** and returns only a message's `text`. Messages posted by bots whose content lives in
-  `attachments` or `blocks` come back **empty**.
+- **Slack is read-only.** The tools return messages in the format of the older server; email-file metadata is not reproduced.
 - **The browser fingerprint is not pinned** per account; Camoufox picks its own defaults.
 - **The breaker is not persisted**, and there is no per-tool permission model or call log yet.
 - **It does not run as a background service.** Start it yourself (`make run`) or wrap it in `launchd`.
