@@ -199,9 +199,9 @@ func (a *Account) closeLocked() {
 	a.setOpen(false)
 }
 
-// Login checks the saved session first. Already logged in: nothing to do, no window. Otherwise it opens a
-// visible window for the user to log in, and closes it once LoggedInJS is true (at most 10 minutes).
-// The outcome is kept in Status().LastLogin so a failure is never silent.
+// Login opens a visible window for the user to log in, and closes it once LoggedInJS is true (at most 10
+// minutes). If the session turns out to be valid already it closes at once. The outcome is kept in
+// Status().LastLogin so a failure is never silent.
 func (a *Account) Login() error {
 	a.smu.Lock()
 	if a.loggingIn {
@@ -238,20 +238,14 @@ func (a *Account) runLogin(stop <-chan struct{}) {
 	}()
 
 	a.closeLocked()
-	if err := a.launch(true); err != nil { // quiet check first, so an already-logged-in account shows no window
-		outcome = fmt.Sprintf("could not open %s: %v", a.conn.StartURL(), err)
+	if err := a.launch(false); err != nil {
+		outcome = fmt.Sprintf("could not open a window at %s: %v", a.conn.StartURL(), err)
 		return
 	}
-	if a.loggedIn() {
+	if a.loggedIn() { // the saved session was still valid after all
 		a.guard.Reset()
 		a.closeLocked()
 		outcome = "already logged in"
-		return
-	}
-	a.closeLocked()
-
-	if err := a.launch(false); err != nil {
-		outcome = fmt.Sprintf("could not open a window at %s: %v", a.conn.StartURL(), err)
 		return
 	}
 	timeout := time.After(10 * time.Minute)
@@ -304,6 +298,7 @@ func (a *Account) do(op func(browser.Page) (any, error)) (any, *Error) {
 		for _, s := range a.conn.TripBody() {
 			if s != "" && strings.Contains(fr.Body, s) {
 				a.guard.Trip("response contains " + s)
+				a.setSession(SessionLoggedOut)
 				break
 			}
 		}

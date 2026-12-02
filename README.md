@@ -44,21 +44,26 @@ gets your browser session killed.
 **Requirements**
 
 - Go 1.27+
-- A Camoufox build. webplug does not download it for you yet (see below).
+- A Camoufox build (`make camoufox` installs one on macOS).
 - Node and [Vite+](https://viteplus.dev) (`vp`) are needed **only** if you change the web UI. `web/dist` is
   committed, so `go build` works without Node.
 
-**1. Get Camoufox** (macOS, Apple silicon shown; pick the asset for your platform from the
-[releases page](https://github.com/daijro/camoufox/releases)):
+**1. Install Camoufox** (macOS; needs the [GitHub CLI](https://cli.github.com), `gh`):
 
 ```sh
-mkdir -p ~/.webplug/camoufox && cd ~/.webplug/camoufox
-gh release download <tag> -R daijro/camoufox -p 'camoufox-*-mac.arm64.zip'
-unzip -q camoufox-*.zip && rm camoufox-*.zip
-# → ~/.webplug/camoufox/Camoufox.app/Contents/MacOS/camoufox
+make camoufox     # downloads ~1.2 GB into ~/.webplug/camoufox and drops its bundled fonts (see below)
 ```
 
-On other platforms point `WEBPLUG_CAMOUFOX` at the executable instead (see [Configuration](#configuration)).
+This runs [`scripts/install-camoufox.sh`](scripts/install-camoufox.sh). **Why it drops the fonts:** Camoufox ships
+about 1,500 font files (2 GB) and registers every one of them each time the browser starts. That costs roughly
+6 seconds per start; without them it starts in under a second and pages still render with your system fonts
+(Latin, Vietnamese, CJK and emoji all checked). The trade-off is that the browser's font list becomes your OS's
+rather than Camoufox's spoofed set. That does not matter for logging in to Slack, but it can matter on sites that
+fingerprint fonts. Keep them with `KEEP_FONTS=1 make camoufox`.
+
+On other platforms, download a build from the [releases page](https://github.com/daijro/camoufox/releases), empty
+its `fonts/` directory for the same speed-up, and point `WEBPLUG_CAMOUFOX` at the executable (see
+[Configuration](#configuration)).
 
 **2. Build and run**
 
@@ -83,8 +88,8 @@ Any MCP client that speaks HTTP works. With [`mcps`](https://github.com/chavisng
 
 1. **One account = one browser profile.** Each account has its own Camoufox profile directory
    (`~/.webplug/profiles/<name>/`), so cookies and local storage never mix.
-2. **Browsers are lazy.** A headless browser starts on the first call, is reused afterwards, and is closed after
-   15 idle minutes (the session stays on disk, so the next call just reopens it).
+2. **Browsers are lazy.** A headless browser starts on the first call (about a second), is reused afterwards, and is
+   closed after 15 idle minutes (the session stays on disk, so the next call just reopens it).
 3. **Logging in is a visible window.** *Log in* opens a normal (headed) browser window and watches for the
    connector's "logged in" signal. When it appears the window closes. You do all the typing; webplug does not read
    or store what you enter, it only polls that one signal.
@@ -285,7 +290,9 @@ tests.
 
 ## Limitations
 
-- **Camoufox is not downloaded automatically** and the default path assumes the macOS app bundle.
+- **The Camoufox installer supports macOS only**, and webplug's default Camoufox path assumes the macOS app bundle.
+- **Dropping Camoufox's bundled fonts changes the browser's font fingerprint** (it becomes your OS's font list). See
+  [Quick start](#quick-start).
 - **No external connector API.** Connectors are compiled in; adding one means rebuilding. (An HTTP registration API
   was removed when everything was merged into one binary.)
 - **Slack is read-only** and returns only a message's `text`. Messages posted by bots whose content lives in

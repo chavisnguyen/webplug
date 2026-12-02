@@ -137,7 +137,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for: %s", what)
 }
 
-func TestLoginAlreadyLoggedInOpensNoWindow(t *testing.T) {
+func TestLoginAlreadyValidClosesAtOnce(t *testing.T) {
 	a, l := newTestAccount(t, dummy{}, fakeWeb(true, 200, ""))
 	if err := a.Login(); err != nil {
 		t.Fatal(err)
@@ -146,8 +146,8 @@ func TestLoginAlreadyLoggedInOpensNoWindow(t *testing.T) {
 	if st := a.Status(); st.LastLogin != "already logged in" || st.Open || st.Session != SessionLoggedIn {
 		t.Fatalf("want 'already logged in' and a closed browser, got %+v", st)
 	}
-	if len(l.Headless) != 1 || !l.Headless[0] {
-		t.Fatalf("an already-logged-in account must only get a quiet headless check, got %v", l.Headless)
+	if len(l.Headless) != 1 || l.Headless[0] {
+		t.Fatalf("login opens exactly one visible window (no extra quiet check launch), got %v", l.Headless)
 	}
 }
 
@@ -155,7 +155,7 @@ func TestLoginOpensWindowAndClosesWhenLoggedIn(t *testing.T) {
 	checks := 0
 	page := &browsertest.Page{OnEval: func(expr string, arg []any) (any, error) {
 		checks++
-		return checks > 1, nil // the quiet check says "not logged in"; the next poll says "logged in"
+		return checks > 1, nil // right after opening: not logged in; the next poll: logged in
 	}}
 	a, l := newTestAccount(t, dummy{}, page)
 	if err := a.Login(); err != nil {
@@ -165,21 +165,18 @@ func TestLoginOpensWindowAndClosesWhenLoggedIn(t *testing.T) {
 	if st := a.Status(); st.LastLogin != "logged in" || st.Open || st.Session != SessionLoggedIn {
 		t.Fatalf("want 'logged in' and a closed browser, got %+v", st)
 	}
-	if len(l.Headless) != 2 || !l.Headless[0] || l.Headless[1] {
-		t.Fatalf("want a headless check then one visible window, got %v", l.Headless)
-	}
-	if len(page.Visits) < 2 {
-		t.Fatalf("both launches should open the start page, got %v", page.Visits)
+	if len(l.Headless) != 1 || l.Headless[0] {
+		t.Fatalf("want one visible window, got %v", l.Headless)
 	}
 }
 
 // A login that waits for the user must not block shutdown: Close cancels it promptly.
 func TestCloseCancelsLoginInProgress(t *testing.T) {
-	a, l := newTestAccount(t, dummy{}, fakeWeb(false, 200, "")) // never logs in
+	a, _ := newTestAccount(t, dummy{}, fakeWeb(false, 200, "")) // never logs in
 	if err := a.Login(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the visible window to open", func() bool { return len(l.Headless) == 2 })
+	waitFor(t, "the visible window to open", func() bool { return a.Status().Open })
 	done := make(chan struct{})
 	go func() { a.Close(); close(done) }()
 	select {
@@ -278,5 +275,21 @@ func TestEvalErrorKeepsSessionState(t *testing.T) {
 	a.mu.Unlock()
 	if got := a.Status().Session; got != SessionLoggedIn {
 		t.Fatalf("an evaluation error must not flip the state, got %q", got)
+	}
+}
+
+func TestCheckAllChecksEveryAccount(t *testing.T) {
+	l := &browsertest.Launcher{Page: fakeWeb(false, 200, "")}
+	reg, _ := NewRegistry(FileStore{Root: t.TempDir()}, l, []plug.Connector{dummy{}})
+	reg.Create("dummy", "a")
+	reg.Create("dummy", "b")
+	reg.CheckAll()
+	if l.Launches != 2 {
+		t.Fatalf("both accounts should be checked once, launches=%d", l.Launches)
+	}
+	for _, a := range reg.All() {
+		if st := a.Status(); st.Session != SessionLoggedOut || st.Open {
+			t.Fatalf("%s should be logged_out with the browser closed, got %+v", a.Name, st)
+		}
 	}
 }
