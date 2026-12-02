@@ -34,6 +34,12 @@ Connector gọi web qua `plug.Session` (`Eval`, `Fetch`): chạy trong trang c�
 Guard của tài khoản. Không retry; gặp 401/403 hoặc chuỗi trong `TripBody()` thì cầu dao nhảy, mọi lời gọi sau bị
 từ chối cho tới khi người dùng đăng nhập lại hoặc bỏ cảnh báo trên trang quản lý.
 
+## Địa chỉ MCP
+
+- `/mcp/<tài khoản>`: MCP của một tài khoản, tên tool giữ nguyên (`conversations_history`).
+- `/mcp`: **một địa chỉ gộp** tool của mọi tài khoản, tên tool có tiền tố (`slack-mm__conversations_history`).
+- `/mcp?accounts=slack-mm,slack-sun`: chỉ gộp những tài khoản đã chọn (tên lạ thì 404).
+
 ## Bảo mật
 
 Chỉ nghe loopback. `/v1` cần token (`~/.webplug/token`); trang quản lý tự nhận token khi mở từ `127.0.0.1`/`localhost`.

@@ -155,6 +155,11 @@ export default function App() {
       <header>
         <h1>webplug <small>kết nối các trang web đã đăng nhập</small></h1>
       </header>
+      {list?.some((c) => c.accounts.length > 0) && (
+        <p className="hint">
+          Một địa chỉ cho mọi tài khoản: <code>{location.origin}/mcp</code>. Chọn bớt: <code>/mcp?accounts=a,b</code>
+        </p>
+      )}
       {error && (
         <div className="card empty">
           Không kết nối được: {error}

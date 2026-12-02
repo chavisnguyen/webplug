@@ -57,6 +57,18 @@ func (r *Registry) Get(name string) *Account {
 	return r.accounts[name]
 }
 
+// All trả mọi tài khoản, sắp theo tên.
+func (r *Registry) All() []*Account {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]*Account, 0, len(r.accounts))
+	for _, a := range r.accounts {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
 func (r *Registry) AccountsOf(connID string) []*Account {
 	r.mu.Lock()
 	defer r.mu.Unlock()

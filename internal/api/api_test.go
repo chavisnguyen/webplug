@@ -114,3 +114,35 @@ func TestMCPRouting(t *testing.T) {
 		t.Fatal("initialize phải trả Mcp-Session-Id")
 	}
 }
+
+func TestAggregatedMCP(t *testing.T) {
+	h := newServer(t)
+	for _, n := range []string{"a", "b"} {
+		do(h, "POST", "/v1/connectors/dummy/accounts", local, auth, `{"name":"`+n+`"}`)
+	}
+	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+
+	w := do(h, "POST", "/mcp", local, js, list)
+	if !strings.Contains(w.Body.String(), `"dummy-a__hello"`) || !strings.Contains(w.Body.String(), `"dummy-b__hello"`) {
+		t.Fatalf("/mcp phải gộp tool của cả hai tài khoản: %s", w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "[dummy-a]") {
+		t.Fatalf("mô tả phải có tiền tố tài khoản: %s", w.Body.String())
+	}
+
+	w = do(h, "POST", "/mcp?accounts=dummy-a", local, js, list)
+	if !strings.Contains(w.Body.String(), `"dummy-a__hello"`) || strings.Contains(w.Body.String(), "dummy-b") {
+		t.Fatalf("?accounts=dummy-a chỉ được có tài khoản a: %s", w.Body.String())
+	}
+
+	call := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"dummy-b__hello","arguments":{}}}`
+	if w := do(h, "POST", "/mcp", local, js, call); !strings.Contains(w.Body.String(), `"hi"`) {
+		t.Fatalf("gọi tool có tiền tố phải chạy: %s", w.Body.String())
+	}
+	if w := do(h, "POST", "/mcp?accounts=dummy-a,nope", local, js, list); w.Code != 404 {
+		t.Fatalf("tên lạ trong accounts phải 404, nhận %d", w.Code)
+	}
+	if w := do(h, "POST", "/mcp", "evil.example.com", js, list); w.Code != 403 {
+		t.Fatalf("Host lạ phải 403, nhận %d", w.Code)
+	}
+}

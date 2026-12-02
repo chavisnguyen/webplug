@@ -12,6 +12,7 @@ import (
 
 	"github.com/chavisnguyen/webplug/internal/account"
 	"github.com/chavisnguyen/webplug/internal/mcp"
+	"github.com/chavisnguyen/webplug/plug"
 )
 
 type Server struct {
@@ -35,6 +36,7 @@ func (s *Server) Handler() http.Handler {
 
 	// MCP: không cần token (client MCP không gửi), nhưng chỉ nhận Host loopback + JSON.
 	mux.Handle("/mcp/{name}", loopback(http.HandlerFunc(s.serveMCP)))
+	mux.Handle("/mcp", loopback(http.HandlerFunc(s.serveAllMCP)))
 
 	mux.Handle("/v1/", loopback(s.bearer(s.manage())))
 	return mux
@@ -47,6 +49,34 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mcp.Serve(w, r, a.Tools())
+}
+
+// serveAllMCP gộp tool của nhiều tài khoản vào một MCP. Tên tool có tiền tố tài khoản
+// (slack-mm__conversations_history) nên AI luôn biết mình đang gọi tài khoản nào.
+// ?accounts=a,b chọn tập tài khoản; bỏ trống là tất cả. Tên lạ trong danh sách thì 404, không lờ đi.
+func (s *Server) serveAllMCP(w http.ResponseWriter, r *http.Request) {
+	var accs []*account.Account
+	if q := strings.TrimSpace(r.URL.Query().Get("accounts")); q != "" {
+		for _, name := range strings.Split(q, ",") {
+			a := s.Accounts.Get(strings.TrimSpace(name))
+			if a == nil {
+				http.Error(w, "không có tài khoản "+name, http.StatusNotFound)
+				return
+			}
+			accs = append(accs, a)
+		}
+	} else {
+		accs = s.Accounts.All()
+	}
+	var tools []plug.Tool
+	for _, a := range accs {
+		for _, t := range a.Tools() {
+			t.Name = a.Name + "__" + t.Name
+			t.Description = "[" + a.Name + "] " + t.Description
+			tools = append(tools, t)
+		}
+	}
+	mcp.Serve(w, r, tools)
 }
 
 // manage là API quản lý mà trang web dùng.
