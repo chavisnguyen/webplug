@@ -1,4 +1,4 @@
-.PHONY: build web web-dev run test token camoufox
+.PHONY: build web web-dev run test token camoufox export import
 
 # web/dist is committed, so `go build` needs no Node. Run `make web` only after changing the UI.
 build:
@@ -24,3 +24,11 @@ token:
 # download Camoufox (macOS) and drop its slow-to-load bundled fonts; see README
 camoufox:
 	sh scripts/install-camoufox.sh
+
+# needs a running webplug (make run); the file holds logged-in sessions, treat it like a password
+# usage: make export [FILE=sessions.json] / make import FILE=sessions.json
+export: build
+	./webplug export $(FILE)
+
+import: build
+	./webplug import $(FILE)
