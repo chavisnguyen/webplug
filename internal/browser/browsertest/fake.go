@@ -22,11 +22,15 @@ type Launcher struct {
 	Page     *Page
 	Launches int
 	Headless []bool
+	Err      error // when set, Launch fails with it
 }
 
 var _ browser.Launcher = (*Launcher)(nil)
 
 func (l *Launcher) Launch(dir string, headless bool) (browser.Page, error) {
+	if l.Err != nil {
+		return nil, l.Err
+	}
 	l.Launches++
 	l.Headless = append(l.Headless, headless)
 	return l.Page, nil

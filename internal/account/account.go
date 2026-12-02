@@ -3,6 +3,7 @@ package account
 
 import (
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ type Status struct {
 	Hits1m    int    `json:"requests_last_minute"`
 	RatePerMn int    `json:"rate_per_min"`
 	MCP       string `json:"mcp"`
+	LastLogin string `json:"last_login"` // outcome of the last login attempt, e.g. "already logged in"
 }
 
 // Account combines three things: a connector (knows which site), a Launcher (opens the browser) and a Guard (protection).
@@ -41,6 +43,8 @@ type Account struct {
 	smu       sync.Mutex // fast-read state; never held for long
 	open      bool
 	loggingIn bool
+	loginStop chan struct{} // closed to cancel a login in progress
+	lastLogin string
 	tools     []plug.Tool
 }
 
@@ -55,10 +59,11 @@ func (a *Account) Connector() string { return a.cfg.Connector }
 
 func (a *Account) Status() Status {
 	a.smu.Lock()
-	open, logging := a.open, a.loggingIn
+	open, logging, lastLogin := a.open, a.loggingIn, a.lastLogin
 	a.smu.Unlock()
 	s := Status{Name: a.Name, Connector: a.cfg.Connector, Open: open, LoggingIn: logging,
-		Tripped: a.guard.Tripped(), Hits1m: a.guard.Recent(), RatePerMn: a.cfg.RatePerMin, MCP: "/mcp/" + a.Name}
+		Tripped: a.guard.Tripped(), Hits1m: a.guard.Recent(), RatePerMn: a.cfg.RatePerMin, MCP: "/mcp/" + a.Name,
+		LastLogin: lastLogin}
 	if t := a.guard.LastUsed(); !t.IsZero() {
 		s.LastUsed = t.Format(time.RFC3339)
 	}
@@ -79,6 +84,7 @@ func (a *Account) Reset() { a.guard.Reset() }
 
 // Close closes the browser (the login session stays on disk).
 func (a *Account) Close() {
+	a.cancelLogin() // a login in progress holds a.mu; ask it to stop instead of waiting for it
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.closeLocked()
@@ -151,7 +157,9 @@ func (a *Account) closeLocked() {
 	a.setOpen(false)
 }
 
-// Login opens a visible window so the user can log in; it closes itself once LoggedInJS is true (at most 10 minutes).
+// Login checks the saved session first. Already logged in: nothing to do, no window. Otherwise it opens a
+// visible window for the user to log in, and closes it once LoggedInJS is true (at most 10 minutes).
+// The outcome is kept in Status().LastLogin so a failure is never silent.
 func (a *Account) Login() error {
 	a.smu.Lock()
 	if a.loggingIn {
@@ -159,26 +167,67 @@ func (a *Account) Login() error {
 		return errf(409, "a login is already in progress")
 	}
 	a.loggingIn = true
+	a.lastLogin = ""
+	stop := make(chan struct{})
+	a.loginStop = stop
 	a.smu.Unlock()
-	go a.runLogin()
+	go a.runLogin(stop)
 	return nil
 }
 
-func (a *Account) runLogin() {
+func (a *Account) cancelLogin() {
+	a.smu.Lock()
+	if a.loginStop != nil {
+		close(a.loginStop)
+		a.loginStop = nil
+	}
+	a.smu.Unlock()
+}
+
+func (a *Account) runLogin(stop <-chan struct{}) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	defer func() { a.smu.Lock(); a.loggingIn = false; a.smu.Unlock() }()
+	outcome := ""
+	defer func() {
+		log.Printf("login %s: %s", a.Name, outcome)
+		a.smu.Lock()
+		a.loggingIn, a.lastLogin, a.loginStop = false, outcome, nil
+		a.smu.Unlock()
+	}()
+
 	a.closeLocked()
-	if err := a.launch(false); err != nil {
+	if err := a.launch(true); err != nil { // quiet check first, so an already-logged-in account shows no window
+		outcome = fmt.Sprintf("could not open %s: %v", a.conn.StartURL(), err)
 		return
 	}
-	for end := time.Now().Add(10 * time.Minute); time.Now().Before(end); time.Sleep(2 * time.Second) {
-		if a.page == nil || a.page.Closed() { // the user closed the window
-			break
-		}
-		if a.loggedIn() {
-			a.guard.Reset()
-			break
+	if a.loggedIn() {
+		a.guard.Reset()
+		a.closeLocked()
+		outcome = "already logged in"
+		return
+	}
+	a.closeLocked()
+
+	if err := a.launch(false); err != nil {
+		outcome = fmt.Sprintf("could not open a window at %s: %v", a.conn.StartURL(), err)
+		return
+	}
+	timeout := time.After(10 * time.Minute)
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for outcome == "" {
+		select {
+		case <-stop:
+			outcome = "cancelled"
+		case <-timeout:
+			outcome = "timed out after 10 minutes"
+		case <-tick.C:
+			if a.page == nil || a.page.Closed() {
+				outcome = "window was closed before logging in"
+			} else if a.loggedIn() {
+				a.guard.Reset()
+				outcome = "logged in"
+			}
 		}
 	}
 	a.closeLocked()

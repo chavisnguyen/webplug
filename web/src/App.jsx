@@ -29,7 +29,7 @@ function ago(iso) {
 
 function describe(a) {
   if (a.tripped) return { dot: 'bad', text: 'Stopped: ' + a.tripped, bad: true }
-  if (a.logging_in) return { dot: 'warn', text: 'Waiting for you to log in in the browser window that just opened…' }
+  if (a.logging_in) return { dot: 'warn', text: 'Checking your session, or waiting for you to log in…' }
   if (a.open) return { dot: 'ok', text: 'Running' }
   return { dot: '', text: 'Sleeping · opens on demand' }
 }
@@ -65,6 +65,7 @@ function Account({ a, run }) {
         <div className="meta">
           Last used {ago(a.last_used)} · {a.requests_last_minute}/{a.rate_per_min} calls in the past minute
         </div>
+        {a.last_login && <div className="meta">Last login: {a.last_login}</div>}
         <div className="meta">MCP: <code>{mcp}</code></div>
       </div>
       <div className="actions">
@@ -73,7 +74,7 @@ function Account({ a, run }) {
             className={'btn' + (a.tripped ? ' primary' : '')}
             onClick={() => run(async () => {
               await api('POST', `/v1/profiles/${a.name}/login`)
-              return 'Login window opened. It closes by itself once you are logged in.'
+              return 'Checking your session. A window opens only if you need to log in.'
             })}
           >
             {a.tripped ? 'Log in again' : 'Log in'}
@@ -104,7 +105,7 @@ function Connector({ c, run }) {
     run(async () => {
       const a = await api('POST', `/v1/connectors/${c.id}/accounts`, { name: short })
       await api('POST', `/v1/profiles/${a.name}/login`)
-      return `Created ${a.name}. Log in in the window that just opened; it closes by itself when done.`
+      return `Created ${a.name}. A window opens if you need to log in; it closes by itself when done.`
     })
   }
   const accounts = [...c.accounts].sort((x, y) => x.name.localeCompare(y.name))

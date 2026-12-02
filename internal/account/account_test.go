@@ -125,19 +125,83 @@ func TestNotLoggedIn(t *testing.T) {
 	_ = l
 }
 
-func TestLoginClosesWhenLoggedIn(t *testing.T) {
+// waitFor polls until cond is true or the deadline passes.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for i := 0; i < 600; i++ {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for: %s", what)
+}
+
+func TestLoginAlreadyLoggedInOpensNoWindow(t *testing.T) {
 	a, l := newTestAccount(t, dummy{}, fakeWeb(true, 200, ""))
 	if err := a.Login(); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 100 && a.Status().LoggingIn; i++ {
-		time.Sleep(10 * time.Millisecond)
+	waitFor(t, "login to finish", func() bool { return !a.Status().LoggingIn })
+	if st := a.Status(); st.LastLogin != "already logged in" || st.Open {
+		t.Fatalf("want 'already logged in' and a closed browser, got %+v", st)
 	}
-	if a.Status().LoggingIn || a.Status().Open {
-		t.Fatalf("login must close itself when done: %+v", a.Status())
+	if len(l.Headless) != 1 || !l.Headless[0] {
+		t.Fatalf("an already-logged-in account must only get a quiet headless check, got %v", l.Headless)
 	}
-	if len(l.Headless) != 1 || l.Headless[0] {
-		t.Fatalf("login must open a visible window: %v", l.Headless)
+}
+
+func TestLoginOpensWindowAndClosesWhenLoggedIn(t *testing.T) {
+	checks := 0
+	page := &browsertest.Page{OnEval: func(expr string, arg []any) (any, error) {
+		checks++
+		return checks > 1, nil // the quiet check says "not logged in"; the next poll says "logged in"
+	}}
+	a, l := newTestAccount(t, dummy{}, page)
+	if err := a.Login(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "login to finish", func() bool { return !a.Status().LoggingIn })
+	if st := a.Status(); st.LastLogin != "logged in" || st.Open {
+		t.Fatalf("want 'logged in' and a closed browser, got %+v", st)
+	}
+	if len(l.Headless) != 2 || !l.Headless[0] || l.Headless[1] {
+		t.Fatalf("want a headless check then one visible window, got %v", l.Headless)
+	}
+	if len(page.Visits) < 2 {
+		t.Fatalf("both launches should open the start page, got %v", page.Visits)
+	}
+}
+
+// A login that waits for the user must not block shutdown: Close cancels it promptly.
+func TestCloseCancelsLoginInProgress(t *testing.T) {
+	a, l := newTestAccount(t, dummy{}, fakeWeb(false, 200, "")) // never logs in
+	if err := a.Login(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the visible window to open", func() bool { return len(l.Headless) == 2 })
+	done := make(chan struct{})
+	go func() { a.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close blocked on a login in progress")
+	}
+	waitFor(t, "login to finish", func() bool { return !a.Status().LoggingIn })
+	if got := a.Status().LastLogin; got != "cancelled" {
+		t.Fatalf("want 'cancelled', got %q", got)
+	}
+}
+
+func TestLoginLaunchFailureIsReported(t *testing.T) {
+	a, l := newTestAccount(t, dummy{}, fakeWeb(true, 200, ""))
+	l.Err = errors.New("profile is locked")
+	if err := a.Login(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "login to finish", func() bool { return !a.Status().LoggingIn })
+	if got := a.Status().LastLogin; !strings.Contains(got, "profile is locked") {
+		t.Fatalf("a launch failure must be visible in LastLogin, got %q", got)
 	}
 }
 

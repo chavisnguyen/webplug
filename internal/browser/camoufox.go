@@ -33,8 +33,12 @@ func (c *Camoufox) Launch(profileDir string, headless bool) (Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := ctx.NewPage()
-	if err != nil {
+	// A persistent context already opens one blank page; reuse it. Calling NewPage here would
+	// make a second window (visible during login).
+	var p pw.Page
+	if pages := ctx.Pages(); len(pages) > 0 {
+		p = pages[0]
+	} else if p, err = ctx.NewPage(); err != nil {
 		ctx.Close()
 		return nil, err
 	}
