@@ -15,6 +15,7 @@ type dummy struct{ trip []string }
 func (dummy) ID() string           { return "dummy" }
 func (dummy) Name() string         { return "Dummy" }
 func (dummy) StartURL() string     { return "https://example.test/app" }
+func (dummy) LightURL() string     { return "https://example.test/light" }
 func (dummy) LoggedInJS() string   { return "LOGGEDIN" }
 func (d dummy) TripBody() []string { return d.trip }
 func (dummy) Tools(plug.Session) []plug.Tool {
@@ -76,8 +77,8 @@ func TestFetchOK(t *testing.T) {
 	if err != nil || res.Status != 200 || res.Body != "ok" {
 		t.Fatalf("fetch sai: %+v %v", res, err)
 	}
-	if l.Launches != 1 || !l.Headless[0] || l.Page.Visits[0] != "https://example.test/app" {
-		t.Fatalf("should open headless exactly once at StartURL: %+v %v", l, l.Page.Visits)
+	if l.Launches != 1 || !l.Headless[0] || l.Page.Visits[0] != "https://example.test/light" {
+		t.Fatalf("should open headless exactly once, on the light page: %+v %v", l, l.Page.Visits)
 	}
 	a.Fetch(plug.FetchReq{URL: "/y"})
 	if l.Launches != 1 {
@@ -167,6 +168,9 @@ func TestLoginOpensWindowAndClosesWhenLoggedIn(t *testing.T) {
 	}
 	if len(l.Headless) != 1 || l.Headless[0] {
 		t.Fatalf("want exactly one visible window, got %v", l.Headless)
+	}
+	if page.Visits[0] != "https://example.test/app" {
+		t.Fatalf("the visible login window must open the real start page, got %v", page.Visits)
 	}
 }
 

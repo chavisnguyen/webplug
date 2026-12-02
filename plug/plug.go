@@ -32,7 +32,8 @@ type Tool struct {
 type Connector interface {
 	ID() string             // "slack"; also the prefix of account names: slack-mm
 	Name() string           // "Slack", shown in the web UI
-	StartURL() string       // page opened for logging in
+	StartURL() string       // page opened for logging in (the visible window)
+	LightURL() string       // tiny page on the same origin, opened for headless calls instead of StartURL: calls only need the origin's cookies and storage, and loading the whole web app costs ~1.4 GB
 	LoggedInJS() string     // JS expression, true once logged in
 	TripBody() []string     // response text meaning the session is dead (e.g. "invalid_auth") → breaker trips
 	Tools(s Session) []Tool // called once per account

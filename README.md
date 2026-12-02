@@ -90,8 +90,9 @@ Any MCP client that speaks HTTP works. With [`mcps`](https://github.com/chavisng
    (`~/.webplug/profiles/<name>/`), so cookies and local storage never mix.
 2. **Browsers run only while needed.** A headless browser starts on the first call (about a second, once Camoufox's
    fonts are dropped, see Quick start) and is reused for the calls that follow. After 5 idle minutes it is closed, so
-   an idle account holds no memory. **A browser in use costs about 2 GB** (measured: a blank Camoufox is ~0.6 GB and
-   the Slack web app adds ~1.4 GB), which is why nothing is kept running. At startup each account's login is checked
+   an idle account holds no memory. **A browser in use costs about 0.7 GB** (measured). That is low because headless
+   calls open a tiny page on the site's origin (the connector's `LightURL`) instead of loading the whole web app, which
+   would add ~1.4 GB; only the visible login window loads the real page. It is also why nothing is kept running. At startup each account's login is checked
    briefly, one account at a time, to show *Logged in* / *Not logged in* in the UI. A browser that dies is replaced on
    the next call.
 3. **Logging in is a visible window.** *Log in* opens a normal (headed) browser window and watches for the
@@ -147,7 +148,7 @@ Output is CSV in a single text block.
   - `Cursor` is set only on the **last row**; pass it back as `cursor` for the next page.
 - Conversations: `ID, Name, Purpose, Cursor`. `Name` is `@user` for a DM, `@mpdm-…` for a group DM, `#name` for a channel.
 
-Calls are serialised per account with at least **700 ms** between Slack requests (`SLACK_MIN_GAP_MS`), so a client
+Calls are serialised per account with at least **200 ms** between Slack requests (`SLACK_MIN_GAP_MS`), so a client
 running many parallel workers still looks like one steady person.
 
 ## Safety model
@@ -155,7 +156,7 @@ running many parallel workers still looks like one steady person.
 webplug assumes that anything that keeps hammering a logged-in session will get that session killed. The guard on
 every account exists to stop that, and it sits **below** the connectors so no connector can bypass it.
 
-- **Rate limit:** at most 120 calls per minute per account (`429` beyond that).
+- **Rate limit:** at most 300 calls per minute per account (`429` beyond that).
 - **Circuit breaker:** the account **trips** on HTTP `401`/`403`, when a response contains one of the connector's
   `TripBody()` markers (Slack: `invalid_auth`, `not_authed`, `token_revoked`, `account_inactive`), or when the
   session turns out to be logged out. While tripped, every call is refused (`409`) until you log in again or clear
@@ -178,7 +179,7 @@ The breaker is held in memory: restarting webplug clears it.
 | `WEBPLUG_HOME` | `~/.webplug` | Data directory. |
 | `WEBPLUG_CAMOUFOX` | `$WEBPLUG_HOME/camoufox/Camoufox.app/Contents/MacOS/camoufox` | Camoufox executable. |
 | `WEBPLUG_TOKEN` | contents of `$WEBPLUG_HOME/token` | API token; generated on first run if unset. |
-| `SLACK_MIN_GAP_MS` | `700` | Minimum gap between Slack calls per account. |
+| `SLACK_MIN_GAP_MS` | `200` | Minimum gap between Slack calls per account. |
 
 Data directory layout:
 
@@ -191,7 +192,7 @@ Data directory layout:
     └── slack-mm/          browser profile: cookies, local storage (this is your logged-in session)
 ```
 
-Per-account config accepts `idle_minutes` (default `5`) and `rate_per_min` (default 120). Keep `profiles/` private:
+Per-account config accepts `idle_minutes` (default `5`) and `rate_per_min` (default 300). Keep `profiles/` private:
 anyone who can read it can use your sessions.
 
 ## HTTP API
@@ -227,7 +228,8 @@ func New() plug.Connector { return conn{} }
 
 func (conn) ID() string         { return "acme" }                  // account names become acme-<name>
 func (conn) Name() string       { return "Acme" }                  // shown in the UI
-func (conn) StartURL() string   { return "https://app.acme.test/" } // opened for login
+func (conn) StartURL() string   { return "https://app.acme.test/" }        // opened in the visible login window
+func (conn) LightURL() string   { return "https://app.acme.test/robots.txt" } // tiny same-origin page for headless calls
 func (conn) LoggedInJS() string { return `!!localStorage.getItem("session")` } // true once logged in
 func (conn) TripBody() []string { return []string{"session_expired"} }         // body text meaning "session is dead"
 

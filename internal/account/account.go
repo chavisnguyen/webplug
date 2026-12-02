@@ -118,7 +118,11 @@ func (a *Account) launch(headless bool) error {
 	}
 	a.page = p
 	a.setOpen(true)
-	if err := p.Goto(a.conn.StartURL()); err != nil {
+	url := a.conn.StartURL() // a visible window is for logging in: it needs the real page
+	if headless {
+		url = a.conn.LightURL() // headless calls don't: skip the heavy web app
+	}
+	if err := p.Goto(url); err != nil {
 		a.closeLocked()
 		return err
 	}

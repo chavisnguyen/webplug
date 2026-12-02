@@ -22,9 +22,12 @@ type conn struct{}
 
 func New() plug.Connector { return conn{} }
 
-func (conn) ID() string         { return "slack" }
-func (conn) Name() string       { return "Slack" }
-func (conn) StartURL() string   { return "https://app.slack.com/client" }
+func (conn) ID() string       { return "slack" }
+func (conn) Name() string     { return "Slack" }
+func (conn) StartURL() string { return "https://app.slack.com/client" }
+
+// LightURL: API calls only need app.slack.com's cookies and localStorage, not the Slack web app itself.
+func (conn) LightURL() string   { return "https://app.slack.com/robots.txt" }
 func (conn) LoggedInJS() string { return tokenJS }
 func (conn) TripBody() []string {
 	return []string{"invalid_auth", "not_authed", "token_revoked", "account_inactive"}
@@ -33,7 +36,7 @@ func (conn) TripBody() []string {
 func (conn) Tools(s plug.Session) []plug.Tool {
 	gap, _ := strconv.Atoi(os.Getenv("SLACK_MIN_GAP_MS"))
 	if gap <= 0 {
-		gap = 700
+		gap = 200
 	}
 	sl := &Slack{ses: s, gap: time.Duration(gap) * time.Millisecond, users: map[string]user{}}
 	return sl.buildTools()

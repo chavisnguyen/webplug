@@ -17,6 +17,7 @@ type dummy struct{}
 func (dummy) ID() string         { return "dummy" }
 func (dummy) Name() string       { return "Dummy" }
 func (dummy) StartURL() string   { return "about:blank" }
+func (dummy) LightURL() string   { return "about:blank" }
 func (dummy) LoggedInJS() string { return "true" }
 func (dummy) TripBody() []string { return nil }
 func (dummy) Tools(plug.Session) []plug.Tool {
