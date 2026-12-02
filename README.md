@@ -159,6 +159,22 @@ apart (`SLACK_MIN_GAP_MS`). A client that fires many requests at once is therefo
 of 27 conversations and 114 threads (~200 calls): **38 s in parallel versus 117 s one at a time**, with identical
 output. If you see `ratelimited` errors or get logged out, dial it back, e.g. `SLACK_CONCURRENCY=1 SLACK_MIN_GAP_MS=500`.
 
+## Using it on another machine
+
+Export the logged-in sessions to one file, copy it over, import it there. No logging in again.
+
+```sh
+webplug export sessions.json      # on the machine where you are logged in (webplug must be running)
+webplug import sessions.json      # on the other machine, with webplug running there
+```
+
+Then add the MCP on that machine as usual (`mcps add webplug --url http://localhost:3030/mcp`). The file holds the
+accounts' cookies and local storage, so **it is your logged-in session: keep it private** (it is written with mode
+`0600`). An account that is not logged in is skipped on export. On import an account that does not exist yet is
+created. If the site rejects the session (expired, or tied to the old device or network) the import says so for that
+account and you log in there the normal way. Tested here by exporting from one instance and importing into an empty
+one on the same machine; a different machine or network is up to the site.
+
 ## Safety model
 
 webplug assumes that anything that keeps hammering a logged-in session will get that session killed. The guard on
@@ -217,6 +233,8 @@ These endpoints are what the UI uses. All require `Authorization: Bearer <token>
 | `POST /v1/profiles/{name}/reset` | Clear a tripped breaker |
 | `GET  /v1/profiles/{name}/screenshot` | PNG of the current page (only while the browser is open) |
 | `DELETE /v1/profiles/{name}` | Delete the account **and its saved session** |
+| `GET /v1/export` | The logged-in sessions as a file (used by `webplug export`) |
+| `POST /v1/import` | Load such a file (used by `webplug import`) |
 
 There is intentionally no endpoint that lets an outside process run `fetch`/`eval` on a session; see
 [Limitations](#limitations).

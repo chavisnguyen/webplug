@@ -153,3 +153,31 @@ func TestAggregatedMCP(t *testing.T) {
 		t.Fatalf("a foreign Host should be 403, got %d", w.Code)
 	}
 }
+
+func TestExportAndImportSessions(t *testing.T) {
+	h := newServer(t)
+	file := `{"version":1,"accounts":[{"name":"dummy-a","connector":"dummy","state":{"cookies":[{"name":"d","value":"x"}],"origins":[]}}]}`
+
+	w := do(h, "POST", "/v1/import", local, auth, file)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"ok":true`) {
+		t.Fatalf("import should succeed: %d %s", w.Code, w.Body.String())
+	}
+	w = do(h, "GET", "/v1/export", local, auth, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"dummy-a"`) || !strings.Contains(w.Body.String(), `"version":1`) {
+		t.Fatalf("export should list the imported account: %d %s", w.Code, w.Body.String())
+	}
+
+	if w := do(h, "POST", "/v1/import", local, auth, `{"version":2}`); w.Code != 400 {
+		t.Fatalf("an unknown file version should be 400, got %d", w.Code)
+	}
+	bad := `{"version":1,"accounts":[{"name":"nope-a","connector":"nope","state":{}}]}`
+	if w := do(h, "POST", "/v1/import", local, auth, bad); !strings.Contains(w.Body.String(), `"ok":false`) {
+		t.Fatalf("an unknown connector should be reported as failed: %s", w.Body.String())
+	}
+	if w := do(h, "GET", "/v1/export", local, nil, ""); w.Code != 401 {
+		t.Fatalf("export needs the token, got %d", w.Code)
+	}
+	if w := do(h, "GET", "/v1/export", "evil.example.com", auth, ""); w.Code != 403 {
+		t.Fatalf("export must be loopback-only, got %d", w.Code)
+	}
+}

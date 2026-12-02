@@ -8,8 +8,10 @@ type Page interface {
 	Evaluate(expr string, arg ...any) (any, error)
 	URL() string
 	Screenshot() ([]byte, error)
-	Closed() bool // the user closed the window
-	Close() error // close the whole session (cookies stay behind in profileDir)
+	StorageState() ([]byte, error)      // the session's cookies and local storage, as JSON
+	SetStorageState(state []byte) error // load such a state into the session
+	Closed() bool                       // the user closed the window
+	Close() error                       // close the whole session (cookies stay behind in profileDir)
 }
 
 // Launcher opens a persistent session (cookies, localStorage) in profileDir.

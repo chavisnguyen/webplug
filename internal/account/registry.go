@@ -109,6 +109,14 @@ func (r *Registry) Create(connID, short string) (*Account, error) {
 	return a, nil
 }
 
+// Ensure returns the named account, creating it if it does not exist.
+func (r *Registry) Ensure(connID, name string) (*Account, error) {
+	if a := r.Get(name); a != nil {
+		return a, nil
+	}
+	return r.Create(connID, name)
+}
+
 // Remove deletes an account and its entire saved login session.
 func (r *Registry) Remove(name string) error {
 	a := r.Get(name)

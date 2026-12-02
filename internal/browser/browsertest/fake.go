@@ -7,16 +7,22 @@ type Page struct {
 	OnEval func(expr string, arg []any) (any, error)
 	Gone   bool // simulates the user closing the window
 	Visits []string
+	Loaded []string // storage states passed to SetStorageState
 }
 
 func (p *Page) Goto(url string) error { p.Visits = append(p.Visits, url); return nil }
 func (p *Page) Evaluate(expr string, arg ...any) (any, error) {
 	return p.OnEval(expr, arg)
 }
-func (p *Page) URL() string                 { return "about:fake" }
-func (p *Page) Screenshot() ([]byte, error) { return []byte("png"), nil }
-func (p *Page) Closed() bool                { return p.Gone }
-func (p *Page) Close() error                { return nil }
+func (p *Page) URL() string                   { return "about:fake" }
+func (p *Page) Screenshot() ([]byte, error)   { return []byte("png"), nil }
+func (p *Page) StorageState() ([]byte, error) { return []byte(`{"cookies":[],"origins":[]}`), nil }
+func (p *Page) SetStorageState(state []byte) error {
+	p.Loaded = append(p.Loaded, string(state))
+	return nil
+}
+func (p *Page) Closed() bool { return p.Gone }
+func (p *Page) Close() error { return nil }
 
 type Launcher struct {
 	Page     *Page

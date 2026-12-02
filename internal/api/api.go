@@ -82,6 +82,8 @@ func (s *Server) serveAllMCP(w http.ResponseWriter, r *http.Request) {
 // manage is the management API the web UI uses.
 func (s *Server) manage() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/export", s.exportSessions)
+	mux.HandleFunc("POST /v1/import", s.importSessions)
 	mux.HandleFunc("GET /v1/connectors", s.listConnectors)
 	mux.HandleFunc("POST /v1/connectors/{id}/accounts", s.createAccount)
 	mux.HandleFunc("DELETE /v1/profiles/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +122,71 @@ func (s *Server) manage() http.Handler {
 		w.Write(b)
 	}))
 	return mux
+}
+
+// SessionFile is what `webplug export` writes and `webplug import` reads: the logged-in sessions, so another
+// machine can use the same accounts without logging in again. It is as sensitive as a password.
+type SessionFile struct {
+	Version  int              `json:"version"`
+	Accounts []SessionAccount `json:"accounts"`
+	Skipped  []SessionSkipped `json:"skipped,omitempty"`
+}
+
+type SessionAccount struct {
+	Name      string          `json:"name"`
+	Connector string          `json:"connector"`
+	State     json.RawMessage `json:"state"` // cookies + local storage
+}
+
+type SessionSkipped struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+type ImportResult struct {
+	Name  string `json:"name"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+func (s *Server) exportSessions(w http.ResponseWriter, r *http.Request) {
+	out := SessionFile{Version: 1, Accounts: []SessionAccount{}}
+	for _, a := range s.Accounts.All() {
+		if a.Status().Session != account.SessionLoggedIn {
+			out.Skipped = append(out.Skipped, SessionSkipped{a.Name, "not logged in"})
+			continue
+		}
+		state, err := a.ExportState()
+		if err != nil {
+			out.Skipped = append(out.Skipped, SessionSkipped{a.Name, err.Error()})
+			continue
+		}
+		out.Accounts = append(out.Accounts, SessionAccount{Name: a.Name, Connector: a.Connector(), State: state})
+	}
+	reply(w, 200, out)
+}
+
+func (s *Server) importSessions(w http.ResponseWriter, r *http.Request) {
+	var in SessionFile
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&in); err != nil || in.Version != 1 {
+		reply(w, 400, map[string]string{"error": "not a webplug session file (version 1)"})
+		return
+	}
+	results := []ImportResult{}
+	for _, e := range in.Accounts {
+		res := ImportResult{Name: e.Name}
+		a, err := s.Accounts.Ensure(e.Connector, e.Name)
+		if err == nil {
+			err = a.ImportState(e.State)
+		}
+		if err != nil {
+			res.Error = err.Error()
+		} else {
+			res.OK = true
+		}
+		results = append(results, res)
+	}
+	reply(w, 200, results)
 }
 
 func (s *Server) listConnectors(w http.ResponseWriter, r *http.Request) {

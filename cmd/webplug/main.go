@@ -28,6 +28,17 @@ func connectors() []plug.Connector {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "export":
+			cliExport(os.Args[2:])
+		case "import":
+			cliImport(os.Args[2:])
+		default:
+			die(fmt.Errorf("unknown command %q (use: webplug | webplug export [file] | webplug import <file>)", os.Args[1]))
+		}
+		return
+	}
 	home, _ := os.UserHomeDir()
 	dir := env("WEBPLUG_HOME", filepath.Join(home, ".webplug"))
 	addr := env("WEBPLUG_ADDR", "127.0.0.1:3030")

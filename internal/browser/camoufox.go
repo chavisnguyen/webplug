@@ -1,6 +1,9 @@
 package browser
 
 import (
+	"encoding/json"
+	"os"
+
 	pw "github.com/mxschmitt/playwright-go"
 )
 
@@ -57,6 +60,31 @@ func (p *camoufoxPage) Goto(url string) error {
 func (p *camoufoxPage) Evaluate(expr string, arg ...any) (any, error) {
 	return p.page.Evaluate(expr, arg...)
 }
+func (p *camoufoxPage) StorageState() ([]byte, error) {
+	st, err := p.ctx.StorageState()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(st)
+}
+
+// SetStorageState loads a state saved by StorageState (the library reads it from a file, so use a private temp one).
+func (p *camoufoxPage) SetStorageState(state []byte) error {
+	f, err := os.CreateTemp("", "webplug-state-*.json") // created with mode 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(state); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return p.ctx.SetStorageState(f.Name())
+}
+
 func (p *camoufoxPage) URL() string                 { return p.page.URL() }
 func (p *camoufoxPage) Screenshot() ([]byte, error) { return p.page.Screenshot() }
 func (p *camoufoxPage) Closed() bool                { return p.page.IsClosed() }

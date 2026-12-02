@@ -300,6 +300,44 @@ func (a *Account) runLogin(stop <-chan struct{}) {
 	a.closeLocked()
 }
 
+// ExportState returns the session (cookies and local storage) of a running, logged-in account as JSON.
+// Whoever holds it can act as this account, so treat it like a password.
+func (a *Account) ExportState() ([]byte, error) {
+	v, err := a.do(func(p browser.Page) (any, error) { return p.StorageState() })
+	if err != nil {
+		return nil, err
+	}
+	return v.([]byte), nil
+}
+
+// ImportState loads a session exported from another machine and checks that it is logged in. Not logged in
+// (expired, or the site rejected it) is an error and leaves the browser closed.
+func (a *Account) ImportState(state []byte) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.dropIfDead()
+	if a.page == nil {
+		if err := a.launch(true); err != nil {
+			return errf(502, "%v", err)
+		}
+	}
+	if err := a.page.SetStorageState(state); err != nil {
+		a.closeLocked()
+		return errf(400, "could not load the session: %v", err)
+	}
+	if err := a.page.Goto(a.conn.LightURL()); err != nil { // reload so the page sees the new storage
+		a.closeLocked()
+		return errf(502, "%v", err)
+	}
+	if !a.loggedIn() {
+		a.closeLocked()
+		return errf(401, "the imported session is not logged in (expired, or the site rejected it)")
+	}
+	a.guard.Reset()
+	a.armIdle()
+	return nil
+}
+
 // ---- plug.Session ----
 
 // do runs one operation on the page: breaker and rate limit first, then lock the browser; exactly once, no retry.

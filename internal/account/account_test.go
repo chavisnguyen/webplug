@@ -399,3 +399,37 @@ func TestCloseWaitsForCallsInFlight(t *testing.T) {
 		t.Fatal("Close never finished after the call ended")
 	}
 }
+
+// A session exported elsewhere can be loaded here, and is only accepted if it really is logged in.
+func TestImportStateLoadsSessionAndChecksLogin(t *testing.T) {
+	page := &browsertest.Page{}
+	page.OnEval = func(expr string, arg []any) (any, error) {
+		return len(page.Loaded) > 0, nil // logged in only once a state has been loaded
+	}
+	a, _ := newTestAccount(t, dummy{}, page)
+	if err := a.ImportState([]byte(`{"cookies":[]}`)); err != nil {
+		t.Fatalf("a valid session must import: %v", err)
+	}
+	if st := a.Status(); st.Session != SessionLoggedIn || len(page.Loaded) != 1 || page.Loaded[0] != `{"cookies":[]}` {
+		t.Fatalf("want logged_in with the state loaded once, got %+v loaded=%v", st, page.Loaded)
+	}
+
+	rejected := &browsertest.Page{OnEval: func(string, []any) (any, error) { return false, nil }} // the site does not accept it
+	b, _ := newTestAccount(t, dummy{}, rejected)
+	err := b.ImportState([]byte(`{}`))
+	var ae *Error
+	if !errors.As(err, &ae) || ae.Code != 401 {
+		t.Fatalf("a rejected session must be a 401, got %v", err)
+	}
+	if st := b.Status(); st.Open || st.Session != SessionLoggedOut {
+		t.Fatalf("a rejected session must leave the browser closed and the account logged out, got %+v", st)
+	}
+}
+
+func TestExportStateReturnsTheSession(t *testing.T) {
+	a, _ := newTestAccount(t, dummy{}, fakeWeb(true, 200, ""))
+	state, err := a.ExportState()
+	if err != nil || !strings.Contains(string(state), `"cookies"`) {
+		t.Fatalf("export must return the storage state, got %q %v", state, err)
+	}
+}
