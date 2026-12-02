@@ -16,7 +16,7 @@ import (
 )
 
 // The xoxc token lives in the session's own localStorage; take the first workspace of the session.
-const tokenJS = `(Object.values(JSON.parse(localStorage.localConfig_v2).teams)[0]||{}).token||''`
+const tokenJS = `(()=>{try{return (Object.values(JSON.parse(localStorage.localConfig_v2).teams)[0]||{}).token||''}catch{return ''}})()`
 
 type conn struct{}
 
@@ -101,6 +101,12 @@ func (s *Slack) tokenValue() (string, error) {
 	return tok, nil
 }
 
+func (s *Slack) invalidateToken() {
+	s.tmu.Lock()
+	s.token = ""
+	s.tmu.Unlock()
+}
+
 // api calls exactly one Slack method, with no retry. It returns the raw JSON body when ok is true.
 func (s *Slack) api(method string, form url.Values) ([]byte, error) {
 	s.sem <- struct{}{}
@@ -125,6 +131,7 @@ func (s *Slack) api(method string, form url.Values) ([]byte, error) {
 	}
 	json.Unmarshal([]byte(res.Body), &ok)
 	if res.Status != 200 || !ok.OK {
+		s.invalidateToken() // refresh token on next call in case the user re-logged in
 		if ok.Error == "" {
 			ok.Error = fmt.Sprintf("HTTP %d", res.Status)
 		}
@@ -161,9 +168,12 @@ func (s *Slack) lookup(id string) (user, bool) {
 	if err == nil {
 		json.Unmarshal(b, &r)
 	}
+	if err != nil {
+		return user{}, false // transient error: don't poison the unresolved cache
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err != nil || r.User.Name == "" {
+	if r.User.Name == "" {
 		if s.unresolved == nil {
 			s.unresolved = map[string]bool{}
 		}

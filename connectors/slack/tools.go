@@ -25,6 +25,7 @@ func (s *Slack) buildTools() []plug.Tool {
 		{
 			Name:        "conversations_history",
 			Description: "Messages of a channel or DM, newest first. Returns CSV; the Cursor column on the last row is for the next page.",
+			ReadOnly:    true,
 			InputSchema: obj(map[string]any{
 				"channel_id": str("channel or DM ID, e.g. C0123 or D0123"),
 				"limit":      str("max messages per page, default 50"),
@@ -41,6 +42,7 @@ func (s *Slack) buildTools() []plug.Tool {
 		{
 			Name:        "conversations_replies",
 			Description: "The messages of a thread (including the first one), oldest first. Returns CSV.",
+			ReadOnly:    true,
 			InputSchema: obj(map[string]any{
 				"channel_id": str("channel or DM ID"),
 				"thread_ts":  str("ts of the thread's first message"),
@@ -56,6 +58,7 @@ func (s *Slack) buildTools() []plug.Tool {
 		{
 			Name:        "channels_me",
 			Description: "Your own conversations (DMs and group DMs by default). Returns CSV: ID, Name, Purpose, Cursor.",
+			ReadOnly:    true,
 			InputSchema: obj(map[string]any{
 				"channel_types": str("comma-separated, e.g. im,mpim,public_channel,private_channel; default im,mpim"),
 				"limit":         str("max rows per page, default 200"),

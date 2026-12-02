@@ -148,3 +148,34 @@ func TestCallsOverlapUpToTheConcurrencyLimit(t *testing.T) {
 		t.Fatalf("with a limit of 3, the highest number in flight at once should be 3, got %d", ses.maxNow)
 	}
 }
+
+type rotatingTokenSession struct {
+	tok     string
+	status  int
+	body    string
+	evalCnt int
+}
+
+func (r *rotatingTokenSession) Eval(string) (any, error) {
+	r.evalCnt++
+	return r.tok, nil
+}
+func (r *rotatingTokenSession) Fetch(plug.FetchReq) (plug.FetchRes, error) {
+	return plug.FetchRes{Status: r.status, Body: r.body}, nil
+}
+
+func TestTokenRefreshesAfterAPIError(t *testing.T) {
+	ses := &rotatingTokenSession{tok: "xoxc-old", status: 200, body: `{"ok":false,"error":"invalid_auth"}`}
+	s := &Slack{ses: ses, gap: time.Millisecond, sem: make(chan struct{}, 2), users: map[string]user{}}
+	if _, err := s.api("users.info", url.Values{"user": {"U1"}}); err == nil {
+		t.Fatal("expected error on invalid_auth")
+	}
+	ses.tok = "xoxc-new"
+	ses.body = `{"ok":true}`
+	if _, err := s.api("users.info", url.Values{"user": {"U1"}}); err != nil {
+		t.Fatalf("expected refreshed token call to succeed: %v", err)
+	}
+	if ses.evalCnt != 2 {
+		t.Fatalf("expected token Eval to re-run after auth error, evalCnt=%d", ses.evalCnt)
+	}
+}

@@ -21,7 +21,10 @@ func (dummy) LightURL() string     { return "https://example.test/light" }
 func (dummy) LoggedInJS() string   { return "LOGGEDIN" }
 func (d dummy) TripBody() []string { return d.trip }
 func (dummy) Tools(plug.Session) []plug.Tool {
-	return []plug.Tool{{Name: "hello", Handler: func(map[string]any) (string, error) { return "hi", nil }}}
+	return []plug.Tool{
+		{Name: "hello", ReadOnly: true, Handler: func(map[string]any) (string, error) { return "hi", nil }},
+		{Name: "post", ReadOnly: false, Handler: func(map[string]any) (string, error) { return "posted", nil }},
+	}
 }
 
 // fake page: LOGGEDIN → loggedIn; fetch → the status/body the test chooses.
@@ -431,5 +434,81 @@ func TestExportStateReturnsTheSession(t *testing.T) {
 	state, err := a.ExportState()
 	if err != nil || !strings.Contains(string(state), `"cookies"`) {
 		t.Fatalf("export must return the storage state, got %q %v", state, err)
+	}
+}
+
+func TestReadOnlyGuardrailAndModePersistence(t *testing.T) {
+	l := &browsertest.Launcher{Page: fakeWeb(true, 200, "")}
+	store := FileStore{Root: t.TempDir()}
+	reg, err := NewRegistry(store, l, []plug.Connector{dummy{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := reg.Create("dummy", "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := a.Status().Mode; got != ModeReadOnly {
+		t.Fatalf("new account mode = %q, want %q", got, ModeReadOnly)
+	}
+	tools := a.Tools()
+	if out, err := tools[0].Handler(nil); err != nil || out != "hi" {
+		t.Fatalf("read-only tool should pass in read_only mode: %q %v", out, err)
+	}
+	_, err = tools[1].Handler(nil)
+	var ae *Error
+	if !errors.As(err, &ae) || ae.Code != 403 {
+		t.Fatalf("write tool must be blocked with 403 in read_only mode, got %v", err)
+	}
+	if err := a.SetMode("bogus"); err == nil {
+		t.Fatal("invalid mode must fail")
+	}
+	if err := a.SetMode(ModeReadWrite); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := tools[1].Handler(nil); err != nil || out != "posted" {
+		t.Fatalf("write tool must run in read_write mode: %q %v", out, err)
+	}
+	reg2, err := NewRegistry(store, l, []plug.Connector{dummy{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reg2.Get("dummy-a").Status().Mode; got != ModeReadWrite {
+		t.Fatalf("reloaded account mode = %q, want %q", got, ModeReadWrite)
+	}
+}
+
+func TestCallTimeoutDropsDeadBrowserAndRecovers(t *testing.T) {
+	origTimeout := callTimeout
+	callTimeout = 40 * time.Millisecond
+	t.Cleanup(func() { callTimeout = origTimeout })
+
+	var hangs atomic.Bool
+	hangs.Store(true)
+	page := &browsertest.Page{OnEval: func(expr string, arg []any) (any, error) {
+		if strings.Contains(expr, "LOGGEDIN") {
+			return true, nil
+		}
+		if hangs.Load() {
+			time.Sleep(150 * time.Millisecond)
+		}
+		return "ok", nil
+	}}
+	a, l := newTestAccount(t, dummy{}, page)
+	_, err := a.Eval("1")
+	var ae *Error
+	if !errors.As(err, &ae) || ae.Code != 504 {
+		t.Fatalf("timed-out call must return 504, got %v", err)
+	}
+	if a.Status().Open {
+		t.Fatal("timed-out browser must be closed so the next call recovers cleanly")
+	}
+	hangs.Store(false)
+	out, err := a.Eval("1")
+	if err != nil || out != "ok" {
+		t.Fatalf("call after timeout recovery must succeed: %v %v", out, err)
+	}
+	if l.Launches != 2 {
+		t.Fatalf("expected relaunch after timeout, launches=%d", l.Launches)
 	}
 }

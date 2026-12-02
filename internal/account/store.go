@@ -8,14 +8,23 @@ import (
 	"strings"
 )
 
+const (
+	ModeReadOnly  = "read_only"
+	ModeReadWrite = "read_write"
+)
+
 // Config is the persisted part of an account.
 type Config struct {
 	Connector   string `json:"connector"`
+	Mode        string `json:"mode,omitempty"`         // "read_only" (default) or "read_write"
 	IdleMinutes int    `json:"idle_minutes,omitempty"` // close the browser after this many idle minutes (default 5)
 	RatePerMin  int    `json:"rate_per_min,omitempty"` // max calls per minute (default 1500)
 }
 
 func (c *Config) defaults() {
+	if c.Mode != ModeReadWrite {
+		c.Mode = ModeReadOnly
+	}
 	if c.IdleMinutes <= 0 {
 		c.IdleMinutes = 5
 	}

@@ -12,7 +12,6 @@ import (
 
 	"github.com/chavisnguyen/webplug/internal/account"
 	"github.com/chavisnguyen/webplug/internal/mcp"
-	"github.com/chavisnguyen/webplug/plug"
 )
 
 type Server struct {
@@ -30,9 +29,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /{$}", loopback(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("content-type", "text/html; charset=utf-8")
 		w.Header().Set("cache-control", "no-store")
-		w.Write(bytes.Replace(index, []byte("__WEBPLUG_TOKEN__"), []byte(s.Token), 1))
+		tokJSON, _ := json.Marshal(s.Token)
+		w.Write(bytes.Replace(index, []byte(`"__WEBPLUG_TOKEN__"`), tokJSON, 1))
 	})))
 	mux.Handle("GET /assets/", loopback(http.FileServerFS(s.UI)))
+	mux.Handle("GET /healthz", loopback(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, 200, map[string]any{"ok": true})
+	})))
 
 	// MCP: no token needed (MCP clients don't send one), but only a loopback Host and JSON are accepted.
 	mux.Handle("/mcp/{name}", loopback(http.HandlerFunc(s.serveMCP)))
@@ -51,9 +54,9 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
 	mcp.Serve(w, r, a.Tools())
 }
 
-// serveAllMCP merges the tools of several accounts into one MCP. Tool names carry the account prefix
-// (slack-mm__conversations_history) so a model always knows which account it is calling.
-// ?accounts=a,b selects a subset; empty means all. An unknown name in the list is a 404, never silently ignored.
+// serveAllMCP serves the unified MCP Tool Router at /mcp.
+// ?accounts=a,b selects a subset of accounts; ?connectors=slack selects by connector; empty means all.
+// An unknown account name in ?accounts is a 404, never silently ignored.
 func (s *Server) serveAllMCP(w http.ResponseWriter, r *http.Request) {
 	var accs []*account.Account
 	if q := strings.TrimSpace(r.URL.Query().Get("accounts")); q != "" {
@@ -68,15 +71,31 @@ func (s *Server) serveAllMCP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		accs = s.Accounts.All()
 	}
-	var tools []plug.Tool
-	for _, a := range accs {
-		for _, t := range a.Tools() {
-			t.Name = a.Name + "__" + t.Name
-			t.Description = "[" + a.Name + "] " + t.Description
-			tools = append(tools, t)
+	var connFilter map[string]bool
+	if cq := strings.TrimSpace(r.URL.Query().Get("connectors")); cq != "" {
+		connFilter = map[string]bool{}
+		for _, c := range strings.Split(cq, ",") {
+			if c = strings.TrimSpace(c); c != "" {
+				connFilter[c] = true
+			}
 		}
 	}
-	mcp.Serve(w, r, tools)
+	routerAccs := make([]mcp.RouterAccount, 0, len(accs))
+	for _, a := range accs {
+		if connFilter != nil && !connFilter[a.Connector()] {
+			continue
+		}
+		st := a.Status()
+		routerAccs = append(routerAccs, mcp.RouterAccount{
+			Name:      a.Name,
+			Connector: st.Connector,
+			Session:   st.Session,
+			Mode:      st.Mode,
+			Tripped:   st.Tripped,
+			Tools:     a.Tools(),
+		})
+	}
+	mcp.ServeRouter(w, r, routerAccs)
 }
 
 // manage is the management API the web UI uses.
@@ -106,6 +125,20 @@ func (s *Server) manage() http.Handler {
 	}))
 	mux.HandleFunc("POST /v1/profiles/{name}/reset", s.withAccount(func(w http.ResponseWriter, r *http.Request, a *account.Account) {
 		a.Reset()
+		reply(w, 200, a.Status())
+	}))
+	mux.HandleFunc("POST /v1/profiles/{name}/mode", s.withAccount(func(w http.ResponseWriter, r *http.Request, a *account.Account) {
+		var in struct {
+			Mode string `json:"mode"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+			reply(w, 400, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if err := a.SetMode(in.Mode); err != nil {
+			fail(w, err)
+			return
+		}
 		reply(w, 200, a.Status())
 	}))
 	mux.HandleFunc("POST /v1/profiles/{name}/close", s.withAccount(func(w http.ResponseWriter, r *http.Request, a *account.Account) {

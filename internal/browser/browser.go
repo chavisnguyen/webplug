@@ -1,5 +1,5 @@
 // Package browser abstracts the browser. The rest of webplug only knows these two interfaces,
-// so Camoufox can be swapped for another browser, or replaced by a fake in tests.
+// so WebKit can be swapped for another browser, or replaced by a fake in tests.
 package browser
 
 // Page is a page open in a browser session.

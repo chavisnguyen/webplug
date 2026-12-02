@@ -37,7 +37,10 @@ func NewRegistry(store Store, l browser.Launcher, conns []plug.Connector) (*Regi
 			fmt.Fprintf(os.Stderr, "skipping %s: no connector %q\n", name, cfg.Connector)
 			continue
 		}
-		r.accounts[name] = newAccount(name, cfg, conn, l, store.DataDir(name))
+		accName := name
+		r.accounts[name] = newAccount(name, cfg, conn, l, store.DataDir(name), func(c Config) error {
+			return store.Save(accName, c)
+		})
 	}
 	return r, nil
 }
@@ -104,7 +107,9 @@ func (r *Registry) Create(connID, short string) (*Account, error) {
 	if err := r.store.Save(name, cfg); err != nil {
 		return nil, err
 	}
-	a := newAccount(name, cfg, conn, r.launcher, r.store.DataDir(name))
+	a := newAccount(name, cfg, conn, r.launcher, r.store.DataDir(name), func(c Config) error {
+		return r.store.Save(name, c)
+	})
 	r.accounts[name] = a
 	return a, nil
 }

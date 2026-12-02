@@ -55,7 +55,8 @@ function Menu({ label, children }) {
 function Account({ a, run }) {
   const st = describe(a)
   const mcp = location.origin + a.mcp
-  const post = (path) => () => run(() => api('POST', `/v1/profiles/${a.name}/${path}`))
+  const writable = a.mode === 'read_write'
+  const post = (path, body) => () => run(() => api('POST', `/v1/profiles/${a.name}/${path}`, body))
   const logIn = () => run(async () => {
     await api('POST', `/v1/profiles/${a.name}/login`)
     return 'Checking your session. A window opens only if you need to log in.'
@@ -68,7 +69,10 @@ function Account({ a, run }) {
     <div className="row">
       <span className={'dot ' + st.dot} />
       <div className="info">
-        <div className="name">{a.name}</div>
+        <div className="name">
+          {a.name}
+          <span className={'badge' + (writable ? ' write' : '')}>{writable ? 'Read/Write' : 'Read-only'}</span>
+        </div>
         <div className={'state' + (st.bad ? ' bad' : '')}>{st.text}</div>
         {problem && <div className="meta">Last login attempt: {problem}</div>}
         <div className="meta">Last used {ago(a.last_used)}</div>
@@ -80,6 +84,9 @@ function Account({ a, run }) {
         <Menu label={'More actions for ' + a.name}>
           {!st.action && <button disabled={a.logging_in} onClick={logIn}>Log in again</button>}
           <button disabled={a.logging_in} onClick={post('check')}>Check session</button>
+          <button onClick={post('mode', { mode: writable ? 'read_only' : 'read_write' })}>
+            {writable ? 'Switch to read-only' : 'Allow write access'}
+          </button>
           <button onClick={() => run(async () => { await navigator.clipboard.writeText(mcp); return 'Copied ' + mcp })}>Copy MCP address</button>
           <button disabled={!a.open} onClick={post('close')}>Close browser</button>
           <button disabled={!a.open} onClick={() => run(shot)}>View page screenshot</button>
@@ -153,7 +160,7 @@ export default function App() {
         <h1>webplug</h1>
         {hasAccounts && (
           <button className="link" title="Copy" onClick={() => navigator.clipboard.writeText(all).then(() => say('Copied ' + all))}>
-            All accounts in one MCP: <code>{all}</code>
+            MCP Router: <code>{all}</code>
           </button>
         )}
       </header>

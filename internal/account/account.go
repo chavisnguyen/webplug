@@ -15,6 +15,7 @@ import (
 type Status struct {
 	Name      string `json:"name"`
 	Connector string `json:"connector"`
+	Mode      string `json:"mode"`
 	Open      bool   `json:"open"`
 	LoggingIn bool   `json:"logging_in"`
 	Tripped   string `json:"tripped"`
@@ -40,6 +41,7 @@ type Account struct {
 	Name string
 
 	cfg      Config
+	save     func(Config) error
 	conn     plug.Connector
 	launcher browser.Launcher
 	dir      string
@@ -62,18 +64,40 @@ type Account struct {
 
 var _ plug.Session = (*Account)(nil)
 
-func newAccount(name string, cfg Config, conn plug.Connector, l browser.Launcher, dir string) *Account {
+func newAccount(name string, cfg Config, conn plug.Connector, l browser.Launcher, dir string, save func(Config) error) *Account {
 	cfg.defaults()
-	return &Account{Name: name, cfg: cfg, conn: conn, launcher: l, dir: dir, guard: NewGuard(cfg.RatePerMin), session: SessionUnknown}
+	return &Account{Name: name, cfg: cfg, save: save, conn: conn, launcher: l, dir: dir, guard: NewGuard(cfg.RatePerMin), session: SessionUnknown}
 }
 
 func (a *Account) Connector() string { return a.cfg.Connector }
 
+func (a *Account) Mode() string {
+	a.smu.Lock()
+	defer a.smu.Unlock()
+	return a.cfg.Mode
+}
+
+// SetMode switches the account between read_only and read_write and persists the config.
+func (a *Account) SetMode(mode string) error {
+	if mode != ModeReadOnly && mode != ModeReadWrite {
+		return errf(400, "invalid mode %q (want %s or %s)", mode, ModeReadOnly, ModeReadWrite)
+	}
+	a.smu.Lock()
+	cfg := a.cfg
+	cfg.Mode = mode
+	a.cfg.Mode = mode
+	a.smu.Unlock()
+	if a.save != nil {
+		return a.save(cfg)
+	}
+	return nil
+}
+
 func (a *Account) Status() Status {
 	a.smu.Lock()
-	open, logging, lastLogin, session := a.open, a.loggingIn, a.lastLogin, a.session
+	mode, open, logging, lastLogin, session := a.cfg.Mode, a.open, a.loggingIn, a.lastLogin, a.session
 	a.smu.Unlock()
-	s := Status{Name: a.Name, Connector: a.cfg.Connector, Open: open, LoggingIn: logging,
+	s := Status{Name: a.Name, Connector: a.cfg.Connector, Mode: mode, Open: open, LoggingIn: logging,
 		Tripped: a.guard.Tripped(), Hits1m: a.guard.Recent(), RatePerMn: a.cfg.RatePerMin, MCP: "/mcp/" + a.Name,
 		LastLogin: lastLogin, Session: session}
 	if t := a.guard.LastUsed(); !t.IsZero() {
@@ -82,12 +106,25 @@ func (a *Account) Status() Status {
 	return s
 }
 
-// Tools builds the connector's tools once for this account (the connector keeps its own per-account cache).
+// Tools builds the connector's tools once for this account, wrapping each handler with the read_only guardrail.
 func (a *Account) Tools() []plug.Tool {
 	a.smu.Lock()
 	defer a.smu.Unlock()
 	if a.tools == nil {
-		a.tools = a.conn.Tools(a)
+		raw := a.conn.Tools(a)
+		wrapped := make([]plug.Tool, len(raw))
+		for i, t := range raw {
+			tool := t
+			orig := tool.Handler
+			tool.Handler = func(args map[string]any) (string, error) {
+				if !tool.ReadOnly && a.Mode() != ModeReadWrite {
+					return "", errf(403, "account %s is in read_only mode: enable write access in the web UI to run %s", a.Name, tool.Name)
+				}
+				return orig(args)
+			}
+			wrapped[i] = tool
+		}
+		a.tools = wrapped
 	}
 	return a.tools
 }
@@ -184,6 +221,9 @@ func (a *Account) dropIfDead() {
 // idleUnit is the unit of IdleMinutes (a variable so tests can shorten it).
 var idleUnit = time.Minute
 
+// callTimeout bounds how long a single browser operation may run before being aborted.
+var callTimeout = 60 * time.Second
+
 // armIdle restarts the idle timer: a browser nobody uses is closed, so idle accounts cost no memory.
 func (a *Account) armIdle() {
 	a.smu.Lock()
@@ -213,7 +253,7 @@ func (a *Account) start() *Error {
 	return nil
 }
 
-// closeLocked closes the way a user leaves a page: go to about:blank, wait briefly, then close.
+// closeLocked closes the browser cleanly (Playwright's persistent context flushes state on Close).
 func (a *Account) closeLocked() {
 	a.smu.Lock()
 	if a.idle != nil {
@@ -223,7 +263,6 @@ func (a *Account) closeLocked() {
 	a.smu.Unlock()
 	if a.page != nil {
 		a.page.Goto("about:blank")
-		time.Sleep(500 * time.Millisecond)
 		a.page.Close()
 	}
 	a.page = nil
@@ -340,6 +379,15 @@ func (a *Account) ImportState(state []byte) error {
 
 // ---- plug.Session ----
 
+// dropDead closes and clears the page if it still matches target (used after a timeout or crash).
+func (a *Account) dropDead(target browser.Page) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.page != nil && (target == nil || a.page == target) {
+		a.closeLocked()
+	}
+}
+
 // do runs one operation on the page: breaker and rate limit first, then lock the browser; exactly once, no retry.
 func (a *Account) do(op func(browser.Page) (any, error)) (any, *Error) {
 	a.smu.Lock()
@@ -354,9 +402,11 @@ func (a *Account) do(op func(browser.Page) (any, error)) (any, *Error) {
 
 	// Run under the read lock so calls overlap. If there is no live browser (never started, idle-closed, or it
 	// died) start one under the write lock and look again; a few rounds at most.
+	var p browser.Page
 	for round := 0; ; round++ {
 		a.mu.RLock()
 		if a.page != nil && !a.page.Closed() {
+			p = a.page
 			break
 		}
 		a.mu.RUnlock()
@@ -367,11 +417,40 @@ func (a *Account) do(op func(browser.Page) (any, error)) (any, *Error) {
 			return nil, err
 		}
 	}
-	defer a.mu.RUnlock()
 	a.armIdle()
 
-	out, err := op(a.page)
+	type opRes struct {
+		out any
+		err error
+	}
+	ch := make(chan opRes, 1)
+	go func() {
+		out, err := op(p)
+		ch <- opRes{out, err}
+	}()
+
+	timer := time.NewTimer(callTimeout)
+	defer timer.Stop()
+
+	var out any
+	var err error
+	var timedOut bool
+	select {
+	case r := <-ch:
+		out, err = r.out, r.err
+	case <-timer.C:
+		timedOut = true
+		err = fmt.Errorf("browser call timed out after %s", callTimeout)
+	}
+	a.mu.RUnlock()
+
+	if timedOut || (err != nil && p.Closed()) {
+		a.dropDead(p)
+	}
 	if err != nil {
+		if timedOut {
+			return nil, errf(504, "%v", err)
+		}
 		return nil, errf(502, "%v", err)
 	}
 	if fr, ok := out.(plug.FetchRes); ok { // a dead session stops everything; nobody keeps calling

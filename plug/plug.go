@@ -26,6 +26,7 @@ type Tool struct {
 	Name        string                                    `json:"name"`
 	Description string                                    `json:"description"`
 	InputSchema map[string]any                            `json:"inputSchema"`
+	ReadOnly    bool                                      `json:"-"`
 	Handler     func(args map[string]any) (string, error) `json:"-"`
 }
 
