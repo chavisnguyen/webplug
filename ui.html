@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><title>browserd</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--b:#8884;--mut:#888}
+body{font:14px/1.5 system-ui,sans-serif;max-width:980px;margin:2rem auto;padding:0 1rem}
+h1{font-size:1.2rem} table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:.5rem;border-bottom:1px solid var(--b);vertical-align:top}
+th{color:var(--mut);font-weight:500} button{margin:0 .25rem .25rem 0;cursor:pointer}
+input{padding:.3rem;margin-right:.4rem} .row{margin:1rem 0}
+.tag{padding:.1rem .5rem;border-radius:99px;font-size:12px;border:1px solid var(--b)}
+.ok{color:#2a9d4a}.bad{color:#d33}.mut{color:var(--mut)} #err{color:#d33;min-height:1.4em}
+</style></head><body>
+<h1>browserd · quản lý profile</h1>
+<div class="row">Token: <input id="tok" type="password" size="36" placeholder="~/.browserd/token">
+<button onclick="saveTok()">Lưu</button> <span id="err"></span></div>
+<table><thead><tr><th>Profile</th><th>Trạng thái</th><th>Dùng lần cuối</th><th>Req/phút</th><th></th></tr></thead>
+<tbody id="rows"></tbody></table>
+<div class="row"><b>Thêm profile</b><br>
+<input id="n" placeholder="tên (vd slack-mm)"> <input id="u" size="40" placeholder="start_url (vd https://app.slack.com/client/T...)">
+<input id="j" size="40" placeholder="logged_in_js (biểu thức JS trả true khi đã đăng nhập)">
+<button onclick="add()">Thêm</button></div>
+<script>
+const $=id=>document.getElementById(id), err=m=>$('err').textContent=m||'';
+const H=()=>({Authorization:'Bearer '+(localStorage.tok||''),'content-type':'application/json'});
+$('tok').value=localStorage.tok||'';
+function saveTok(){localStorage.tok=$('tok').value.trim();load()}
+async function api(m,p,b){
+  const r=await fetch(p,{method:m,headers:H(),body:b?JSON.stringify(b):undefined});
+  if(r.headers.get('content-type')?.includes('image'))return r;
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){err(j.error||r.status);throw 0}
+  err();return j;
+}
+function btn(t,f){const b=document.createElement('button');b.textContent=t;b.onclick=async()=>{try{await f()}catch(e){}load()};return b}
+async function shot(n){
+  const r=await api('GET',`/v1/profiles/${n}/screenshot`);
+  if(!r.ok){err((await r.json()).error);return}
+  window.open(URL.createObjectURL(await r.blob()))
+}
+async function load(){
+  let list;try{list=await api('GET','/v1/profiles')}catch(e){return}
+  const tb=$('rows');tb.replaceChildren();
+  list.sort((a,b)=>a.name.localeCompare(b.name)).forEach(p=>{
+    const tr=tb.insertRow();
+    tr.insertCell().textContent=p.name;
+    const st=tr.insertCell(), s=document.createElement('span');s.className='tag';
+    if(p.tripped){s.textContent='tripped';s.classList.add('bad');st.title=p.tripped}
+    else if(p.logging_in){s.textContent='đang đăng nhập'}
+    else if(p.open){s.textContent='đang mở';s.classList.add('ok')}
+    else{s.textContent='đóng';s.classList.add('mut')}
+    st.append(s);
+    if(p.tripped){const d=document.createElement('div');d.className='mut';d.textContent=p.tripped;st.append(d)}
+    tr.insertCell().textContent=p.last_used?new Date(p.last_used).toLocaleString():'—';
+    tr.insertCell().textContent=p.requests_last_minute+' / '+p.config.rate_per_min;
+    const a=tr.insertCell(), n=p.name;
+    a.append(btn('Đăng nhập',()=>api('POST',`/v1/profiles/${n}/login`)),
+      btn('Đóng',()=>api('POST',`/v1/profiles/${n}/close`)),
+      btn('Reset cầu dao',()=>api('POST',`/v1/profiles/${n}/reset`)),
+      btn('Ảnh chụp',()=>shot(n)),
+      btn('Xóa',async()=>{if(confirm(`Xóa profile ${n} và toàn bộ phiên đăng nhập?`))await api('DELETE',`/v1/profiles/${n}`)}));
+  });
+}
+async function add(){
+  try{await api('PUT','/v1/profiles/'+$('n').value.trim(),{start_url:$('u').value.trim(),logged_in_js:$('j').value.trim()});
+  $('n').value=$('u').value=$('j').value=''}catch(e){} load()
+}
+load();setInterval(load,5000);
+</script></body></html>
