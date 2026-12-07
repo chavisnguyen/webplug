@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,8 +30,18 @@ func (conn) StartURL() string { return "https://app.slack.com/client" }
 // LightURL: API calls only need app.slack.com's cookies and localStorage, not the Slack web app itself.
 func (conn) LightURL() string   { return "https://app.slack.com/robots.txt" }
 func (conn) LoggedInJS() string { return tokenJS }
+
+// Slack errors that mean the session is dead.
+var authErrors = []string{"invalid_auth", "not_authed", "token_revoked", "account_inactive"}
+
+// TripBody matches the JSON error field, not the bare word: message text that mentions "invalid_auth" is
+// JSON-escaped (\"error\":\"...\") and so can never match `"error":"invalid_auth"`.
 func (conn) TripBody() []string {
-	return []string{"invalid_auth", "not_authed", "token_revoked", "account_inactive"}
+	out := make([]string, len(authErrors))
+	for i, e := range authErrors {
+		out[i] = `"error":"` + e + `"`
+	}
+	return out
 }
 
 func (conn) Tools(s plug.Session) []plug.Tool {
@@ -131,7 +142,9 @@ func (s *Slack) api(method string, form url.Values) ([]byte, error) {
 	}
 	json.Unmarshal([]byte(res.Body), &ok)
 	if res.Status != 200 || !ok.OK {
-		s.invalidateToken() // refresh token on next call in case the user re-logged in
+		if res.Status != 200 || slices.Contains(authErrors, ok.Error) {
+			s.invalidateToken() // re-read the token on the next call, in case the user logs in again
+		}
 		if ok.Error == "" {
 			ok.Error = fmt.Sprintf("HTTP %d", res.Status)
 		}

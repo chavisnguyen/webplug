@@ -42,7 +42,7 @@ mcps add webplug --url http://localhost:3030/mcp
 | `conversations_replies` | `channel_id`, `thread_ts`, `limit`, `cursor` | Thread replies (CSV) |
 | `channels_me` | `channel_types`, `limit`, `cursor` | DMs and group DMs (CSV) |
 
-CSV output matches `slack-mcp-server` (`Cursor` on the last row). Calls run 4 at a time, 50 ms apart.
+CSV output matches `slack-mcp-server` (`Cursor` on the last row). Calls run 4 at a time, 50 ms apart. One account = one workspace (the session's first); add an account per workspace.
 
 ## Commands
 
@@ -54,6 +54,8 @@ CSV output matches `slack-mcp-server` (`Cursor` on the last row). Calls run 4 at
 | `webplug import <file>` | Import sessions and verify accounts |
 | `webplug version` | Print binary version |
 | `make test` / `make web` | Run tests / rebuild UI |
+
+`export`/`import` talk to the running server: pass the same `--addr`/`--home` (or env vars) it was started with.
 
 ## Configuration
 

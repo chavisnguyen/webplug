@@ -60,6 +60,7 @@ type Account struct {
 	lastLogin string
 	session   string
 	tools     []plug.Tool
+	removed   bool // set by Registry.Remove: never launch again (that would recreate the deleted profile)
 }
 
 var _ plug.Session = (*Account)(nil)
@@ -116,7 +117,9 @@ func (a *Account) Tools() []plug.Tool {
 		for i, t := range raw {
 			tool := t
 			orig := tool.Handler
-			tool.Handler = func(args map[string]any) (string, error) {
+			tool.Handler = func(args map[string]any) (out string, err error) {
+				start := time.Now()
+				defer func() { audit(a.Name, tool, time.Since(start), err) }()
 				if !tool.ReadOnly && a.Mode() != ModeReadWrite {
 					return "", errf(403, "account %s is in read_only mode: enable write access in the web UI to run %s", a.Name, tool.Name)
 				}
@@ -127,6 +130,19 @@ func (a *Account) Tools() []plug.Tool {
 		a.tools = wrapped
 	}
 	return a.tools
+}
+
+// audit logs every tool call, whichever MCP endpoint it came through.
+func audit(account string, t plug.Tool, dur time.Duration, err error) {
+	access := "write"
+	if t.ReadOnly {
+		access = "read"
+	}
+	if err != nil {
+		log.Printf("[audit] mcp account=%s tool=%s access=%s ok=false dur=%s err=%q", account, t.Name, access, dur.Round(time.Millisecond), err.Error())
+		return
+	}
+	log.Printf("[audit] mcp account=%s tool=%s access=%s ok=true dur=%s", account, t.Name, access, dur.Round(time.Millisecond))
 }
 
 func (a *Account) Reset() { a.guard.Reset() }
@@ -151,6 +167,12 @@ func (a *Account) Screenshot() ([]byte, error) {
 // ---- browser ----
 
 func (a *Account) launch(headless bool) error {
+	a.smu.Lock()
+	removed := a.removed
+	a.smu.Unlock()
+	if removed {
+		return errf(410, "account %s was deleted", a.Name)
+	}
 	p, err := a.launcher.Launch(a.dir, headless)
 	if err != nil {
 		return err

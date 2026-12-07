@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/chavisnguyen/webplug/internal/api"
@@ -17,14 +16,17 @@ import (
 
 const defaultSessionFile = "webplug-sessions.json"
 
-func cliRequest(method, path string, body []byte) ([]byte, error) {
-	home, _ := os.UserHomeDir()
-	dir := env("WEBPLUG_HOME", filepath.Join(home, ".webplug"))
-	req, err := http.NewRequest(method, "http://"+env("WEBPLUG_ADDR", "127.0.0.1:3030")+path, bytes.NewReader(body))
+// cliRequest calls the running webplug. It only reads the token: creating one here would never match the server's.
+func cliRequest(addr, dir, method, path string, body []byte) ([]byte, error) {
+	tok, err := readToken(dir)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+loadToken(dir))
+	req, err := http.NewRequest(method, "http://"+addr+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
 	if err != nil {
@@ -39,11 +41,12 @@ func cliRequest(method, path string, body []byte) ([]byte, error) {
 }
 
 func cliExport(args []string) {
+	addr, dir, args := settings("export", args)
 	file := defaultSessionFile
 	if len(args) > 0 {
 		file = args[0]
 	}
-	data, err := cliRequest("GET", "/v1/export", nil)
+	data, err := cliRequest(addr, dir, "GET", "/v1/export", nil)
 	die(err)
 	var sf api.SessionFile
 	die(json.Unmarshal(data, &sf))
@@ -65,12 +68,13 @@ func cliExport(args []string) {
 }
 
 func cliImport(args []string) {
+	addr, dir, args := settings("import", args)
 	if len(args) < 1 {
 		die(fmt.Errorf("usage: webplug import <file>"))
 	}
 	body, err := os.ReadFile(args[0])
 	die(err)
-	data, err := cliRequest("POST", "/v1/import", body)
+	data, err := cliRequest(addr, dir, "POST", "/v1/import", body)
 	die(err)
 	var results []api.ImportResult
 	die(json.Unmarshal(data, &results))

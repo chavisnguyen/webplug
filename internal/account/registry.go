@@ -91,10 +91,7 @@ func (r *Registry) Create(connID, short string) (*Account, error) {
 	if conn == nil {
 		return nil, errf(404, "no connector %q", connID)
 	}
-	name := strings.ToLower(strings.TrimSpace(short))
-	if !strings.HasPrefix(name, connID+"-") {
-		name = connID + "-" + name
-	}
+	name := fullName(connID, short)
 	if !validName(name) || name == connID+"-" {
 		return nil, errf(400, "name may only contain a-z 0-9 - _")
 	}
@@ -116,10 +113,19 @@ func (r *Registry) Create(connID, short string) (*Account, error) {
 
 // Ensure returns the named account, creating it if it does not exist.
 func (r *Registry) Ensure(connID, name string) (*Account, error) {
-	if a := r.Get(name); a != nil {
+	if a := r.Get(fullName(connID, name)); a != nil {
 		return a, nil
 	}
 	return r.Create(connID, name)
+}
+
+// fullName: short "MM" becomes "slack-mm"; "slack-mm" stays as is.
+func fullName(connID, short string) string {
+	name := strings.ToLower(strings.TrimSpace(short))
+	if !strings.HasPrefix(name, connID+"-") {
+		name = connID + "-" + name
+	}
+	return name
 }
 
 // Remove deletes an account and its entire saved login session.
@@ -128,10 +134,13 @@ func (r *Registry) Remove(name string) error {
 	if a == nil {
 		return errf(404, "no account %q", name)
 	}
-	a.Close()
 	r.mu.Lock()
 	delete(r.accounts, name)
 	r.mu.Unlock()
+	a.smu.Lock()
+	a.removed = true // a call still in flight must not relaunch into the directory deleted below
+	a.smu.Unlock()
+	a.Close() // waits for calls holding the browser
 	return r.store.Delete(name)
 }
 

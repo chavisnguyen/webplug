@@ -29,6 +29,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /{$}", loopback(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("content-type", "text/html; charset=utf-8")
 		w.Header().Set("cache-control", "no-store")
+		// No framing: a foreign page could otherwise overlay this UI and trick a click on "Allow write access".
+		w.Header().Set("content-security-policy", "frame-ancestors 'none'")
+		w.Header().Set("x-frame-options", "DENY")
 		tokJSON, _ := json.Marshal(s.Token)
 		w.Write(bytes.Replace(index, []byte(`"__WEBPLUG_TOKEN__"`), tokJSON, 1))
 	})))

@@ -179,3 +179,23 @@ func TestTokenRefreshesAfterAPIError(t *testing.T) {
 		t.Fatalf("expected token Eval to re-run after auth error, evalCnt=%d", ses.evalCnt)
 	}
 }
+
+// A message that merely mentions an auth error must not trip the breaker; the real error must.
+func TestTripBodyIgnoresMessageText(t *testing.T) {
+	msg, _ := json.Marshal(map[string]any{"ok": true, "messages": []map[string]string{{"text": `got "error":"invalid_auth" again, invalid_auth`}}})
+	dead := `{"ok":false,"error":"invalid_auth"}`
+	hit := func(body string) bool {
+		for _, s := range New().TripBody() {
+			if strings.Contains(body, s) {
+				return true
+			}
+		}
+		return false
+	}
+	if hit(string(msg)) {
+		t.Fatalf("message text tripped the breaker: %s", msg)
+	}
+	if !hit(dead) {
+		t.Fatal("a real invalid_auth response must trip the breaker")
+	}
+}

@@ -11,13 +11,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/chavisnguyen/webplug/plug"
 )
+
+// Version is reported in serverInfo; main sets it to the binary's version.
+var Version = "dev"
 
 type request struct {
 	ID     json.RawMessage `json:"id"`
@@ -181,19 +182,12 @@ func RouterTools(accounts []RouterAccount) []plug.Tool {
 					}
 					for _, t := range a.Tools {
 						if t.Name == toolName {
-							start := time.Now()
-							out, err := t.Handler(toolArgs)
-							logAudit(accName, toolName, t.ReadOnly, time.Since(start), err)
-							return out, err
+							return t.Handler(toolArgs) // account tools write their own audit line
 						}
 					}
-					err := fmt.Errorf("no such tool %q on account %q", toolName, accName)
-					logAudit(accName, toolName, false, 0, err)
-					return "", err
+					return "", fmt.Errorf("no such tool %q on account %q", toolName, accName)
 				}
-				err := fmt.Errorf("no such account %q", accName)
-				logAudit(accName, toolName, false, 0, err)
-				return "", err
+				return "", fmt.Errorf("no such account %q", accName)
 			},
 		},
 	}
@@ -265,7 +259,7 @@ func Serve(w http.ResponseWriter, r *http.Request, tools []plug.Tool) {
 		ok(w, req.ID, map[string]any{
 			"protocolVersion": p.ProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "webplug", "version": "0.1.0"},
+			"serverInfo":      map[string]any{"name": "webplug", "version": Version},
 		})
 	case "ping":
 		ok(w, req.ID, map[string]any{})
@@ -276,18 +270,6 @@ func Serve(w http.ResponseWriter, r *http.Request, tools []plug.Tool) {
 	default:
 		fail(w, req.ID, -32601, "unsupported method "+req.Method)
 	}
-}
-
-func logAudit(account, tool string, readOnly bool, dur time.Duration, err error) {
-	mode := "write"
-	if readOnly {
-		mode = "read"
-	}
-	if err != nil {
-		log.Printf("[audit] mcp account=%s tool=%s access=%s ok=false dur=%s err=%q", account, tool, mode, dur.Round(time.Millisecond), err.Error())
-		return
-	}
-	log.Printf("[audit] mcp account=%s tool=%s access=%s ok=true dur=%s", account, tool, mode, dur.Round(time.Millisecond))
 }
 
 func call(w http.ResponseWriter, req request, tools []plug.Tool) {
@@ -303,11 +285,7 @@ func call(w http.ResponseWriter, req request, tools []plug.Tool) {
 		if t.Name != p.Name {
 			continue
 		}
-		start := time.Now()
 		text, err := t.Handler(p.Arguments)
-		if t.Name != "execute_tool" && t.Name != "list_accounts" && t.Name != "search_tools" {
-			logAudit("-", t.Name, t.ReadOnly, time.Since(start), err)
-		}
 		if err != nil { // a tool's own error goes in the result, not as a protocol error
 			text = err.Error()
 		}

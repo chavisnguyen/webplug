@@ -60,6 +60,8 @@ func TestUIInjectsTokenOnlyOnLoopback(t *testing.T) {
 	h := newServer(t)
 	if w := do(h, "GET", "/", local, nil, ""); !strings.Contains(w.Body.String(), `"tok"`) {
 		t.Fatalf("the page must embed the token: %s", w.Body.String())
+	} else if !strings.Contains(w.Header().Get("content-security-policy"), "frame-ancestors 'none'") {
+		t.Fatal("the page holding the token must refuse to be framed")
 	}
 	if w := do(h, "GET", "/", "evil.example.com", nil, ""); w.Code != 403 {
 		t.Fatalf("a foreign Host should be 403, got %d", w.Code)

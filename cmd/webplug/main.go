@@ -23,6 +23,7 @@ import (
 	"github.com/chavisnguyen/webplug/internal/account"
 	"github.com/chavisnguyen/webplug/internal/api"
 	"github.com/chavisnguyen/webplug/internal/browser"
+	"github.com/chavisnguyen/webplug/internal/mcp"
 	"github.com/chavisnguyen/webplug/plug"
 	"github.com/chavisnguyen/webplug/web"
 )
@@ -37,6 +38,7 @@ func connectors() []plug.Connector {
 
 func main() {
 	log.SetFlags(log.LstdFlags)
+	mcp.Version = version
 
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		switch os.Args[1] {
@@ -65,8 +67,8 @@ func usage() {
   webplug [serve] [--addr 127.0.0.1:3030] [--home ~/.webplug]
   webplug setup
   webplug version
-  webplug export [file]
-  webplug import <file>`)
+  webplug export [--addr ...] [--home ...] [file]
+  webplug import [--addr ...] [--home ...] <file>`)
 }
 
 func cliSetup() error {
@@ -78,18 +80,18 @@ func cliSetup() error {
 	return nil
 }
 
-func serve(args []string) {
+// settings reads --addr and --home (defaults: WEBPLUG_ADDR, WEBPLUG_HOME) and returns the remaining arguments.
+func settings(cmd string, args []string) (addr, dir string, rest []string) {
 	home, _ := os.UserHomeDir()
-	defDir := env("WEBPLUG_HOME", filepath.Join(home, ".webplug"))
-	defAddr := env("WEBPLUG_ADDR", "127.0.0.1:3030")
-
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	addrFlag := fs.String("addr", defAddr, "listen address (must be loopback)")
-	homeFlag := fs.String("home", defDir, "data directory (profiles, token)")
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	a := fs.String("addr", env("WEBPLUG_ADDR", "127.0.0.1:3030"), "listen address (must be loopback)")
+	d := fs.String("home", env("WEBPLUG_HOME", filepath.Join(home, ".webplug")), "data directory (profiles, token)")
 	_ = fs.Parse(args)
+	return *a, *d, fs.Args()
+}
 
-	addr := *addrFlag
-	dir := *homeFlag
+func serve(args []string) {
+	addr, dir, _ := settings("serve", args)
 	if !isLoopbackAddr(addr) {
 		die(fmt.Errorf("WEBPLUG_ADDR must be 127.0.0.1, localhost, or [::1], got %q", addr))
 	}
@@ -137,15 +139,24 @@ func env(k, def string) string {
 	return def
 }
 
-// loadToken reads WEBPLUG_TOKEN or ~/.webplug/token, creating it (mode 0600) if missing.
-func loadToken(dir string) string {
+// readToken reads WEBPLUG_TOKEN or <dir>/token.
+func readToken(dir string) (string, error) {
 	if t := os.Getenv("WEBPLUG_TOKEN"); t != "" {
+		return t, nil
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "token"))
+	if t := strings.TrimSpace(string(b)); err == nil && t != "" {
+		return t, nil
+	}
+	return "", fmt.Errorf("no token in %s (is webplug running with this --home?)", dir)
+}
+
+// loadToken is readToken for the server: it creates the token (mode 0600) if missing.
+func loadToken(dir string) string {
+	if t, err := readToken(dir); err == nil {
 		return t
 	}
 	path := filepath.Join(dir, "token")
-	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) > 0 {
-		return strings.TrimSpace(string(b))
-	}
 	buf := make([]byte, 24)
 	rand.Read(buf)
 	t := hex.EncodeToString(buf)

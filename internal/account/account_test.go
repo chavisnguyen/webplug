@@ -233,8 +233,13 @@ func TestRegistry(t *testing.T) {
 	if reg2.Get("dummy-a") == nil {
 		t.Fatal("must reload the saved account")
 	}
+	held := reg2.Get("dummy-a") // e.g. a call that looked the account up just before the delete
 	if err := reg2.Remove("dummy-a"); err != nil || reg2.Get("dummy-a") != nil {
 		t.Fatalf("should be able to delete: %v", err)
+	}
+	before := l.Launches
+	if _, err := held.Eval("1"); err == nil || l.Launches != before {
+		t.Fatalf("a deleted account must not relaunch its browser: err=%v launches=%d→%d", err, before, l.Launches)
 	}
 	if left, _ := store.List(); len(left) != 0 {
 		t.Fatalf("Store must be empty after delete: %v", left)
@@ -510,5 +515,15 @@ func TestCallTimeoutDropsDeadBrowserAndRecovers(t *testing.T) {
 	}
 	if l.Launches != 2 {
 		t.Fatalf("expected relaunch after timeout, launches=%d", l.Launches)
+	}
+}
+
+func TestEnsureNormalizesName(t *testing.T) {
+	reg, _ := NewRegistry(FileStore{Root: t.TempDir()}, &browsertest.Launcher{Page: fakeWeb(true, 200, "")}, []plug.Connector{dummy{}})
+	a, _ := reg.Create("dummy", "a")
+	for _, n := range []string{"dummy-a", "DUMMY-A", " a "} {
+		if got, err := reg.Ensure("dummy", n); err != nil || got != a {
+			t.Fatalf("Ensure(%q) should return the existing dummy-a, got %v %v", n, got, err)
+		}
 	}
 }
