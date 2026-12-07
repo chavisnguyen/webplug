@@ -13,23 +13,23 @@ class Webplug < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/chavisnguyen/webplug/releases/download/v0.1.1/webplug-darwin-arm64.tar.gz"
-      sha256 "41a4b6f2866111eca3122e49ea3c90c70f795ed62fa8a2dc862cf034df27a4aa"
+      url "https://github.com/chavisnguyen/webplug/releases/download/v0.1.2/webplug-darwin-arm64.tar.gz"
+      sha256 "9fbe97cfdaed0a8bbe5005f27417c84f6ac4eb5c9a0202616d3831bd7e90dba5"
     end
     on_intel do
-      url "https://github.com/chavisnguyen/webplug/releases/download/v0.1.1/webplug-darwin-amd64.tar.gz"
-      sha256 "342a5b88f2290dfb3df9d26233e60baae22954b705226ac3224f632b2dae807e"
+      url "https://github.com/chavisnguyen/webplug/releases/download/v0.1.2/webplug-darwin-amd64.tar.gz"
+      sha256 "95829c6b388032e3a309072bb2129cf756430181dff21e82fd8f60ad54e40b07"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/chavisnguyen/webplug/releases/download/v0.1.1/webplug-linux-arm64.tar.gz"
-      sha256 "9cfbb7e2a05bd9ef191b02e9e588b9359bdc679b1f8d528489b788a188482e65"
+      url "https://github.com/chavisnguyen/webplug/releases/download/v0.1.2/webplug-linux-arm64.tar.gz"
+      sha256 "1c96d9dc950467d55848c6a2983ecb6b7b8060e927a9bbe4a7b8c42d17cb0547"
     end
     on_intel do
-      url "https://github.com/chavisnguyen/webplug/releases/download/v0.1.1/webplug-linux-amd64.tar.gz"
-      sha256 "e008739cc5ec92eb611ea001b0fe8b8ddf724f7461cca2cc1c315d61807517ca"
+      url "https://github.com/chavisnguyen/webplug/releases/download/v0.1.2/webplug-linux-amd64.tar.gz"
+      sha256 "91354da7290d9e616081e0e80e1903fd5a28ce65fd2d0c6ac589637b29f5f438"
     end
   end
 
